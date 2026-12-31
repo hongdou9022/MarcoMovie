@@ -18,7 +18,20 @@ def watch_callbacks():
     detail = (SRC / "MobileDetailScreen.java").read_text("utf8")
     panel = (SRC / "CloudTvMobilePanel.java").read_text("utf8")
     watch = (SRC / "MobileWatchPage.java").read_text("utf8")
+    overlay = (SRC / "MobilePlayerOverlay.java").read_text("utf8")
+    chrome = (SRC / "PlayerChrome.java").read_text("utf8")
+    playback = (SRC / "PlaybackController.java").read_text("utf8")
     assert "if (!drive) MobileDetailScreen.mediaSettingsReady(a)" in panel
+    assert "a.mobilePlayerOverlay.mediaSettingsReady();" in panel
+    assert "if (landscape && a.inlinePlayer == null)" in detail and "a.resolvePlayer(" in detail
+    assert "a.mobilePlayerOverlay = new MobilePlayerOverlay(a, s, v, ep)" in playback
+    assert "a.mobilePlayerOverlay.closeRatings()" in chrome
+    assert "ratings.refresh();" in overlay and "ratings.close();" in overlay
+    assert "TmdbService.enrichDetailAsync(" not in overlay
+    assert "syncRatings();" in between(overlay, "void syncControlsVisibility()", "void setPipMode(")
+    row = between(chrome, "private LinearLayout mobileTitleRow()", "void setWatchInfo(")
+    assert "titleCol.addView(mobileTitleRow()" in chrome and "MobileFullscreenRatings.fits(" in row
+    assert "OnClickListener" not in row and "OnTouchListener" not in row
     assert "host.refreshRatings.run()" in detail and "body.addView(ratings," in watch
     assert "MobileRatingBadges.renderDetailBar(" in detail
     assert "TmdbService.searchMultiSync(a, cleanTitle)" in (SRC / "ImageLoader.java").read_text("utf8")

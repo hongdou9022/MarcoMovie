@@ -148,6 +148,7 @@ final class MobilePlayerOverlay {
     private final Cms.Site activeSite;
     private final Cms.Video activeVideo;
     private final Cms.Episode activeEpisode;
+    private final MobileFullscreenRatings ratings;
     private View letterboxGlow;
     private FrameLayout dragOverlayLayer;
     private LinearLayout dragBanner;
@@ -971,7 +972,8 @@ final class MobilePlayerOverlay {
 
         String siteKey = site == null || site.key == null ? "" : site.key;
         boolean offlineOrLive = "live".equals(siteKey) || "download".equals(siteKey);
-        if (!offlineOrLive
+        MobileFullscreenRatings.Intro intro = null;
+        if (!offlineOrLive && !a.privateMode
                 && video != null
                 && ep != null
                 && (manualIntro <= 0 || manualOutro <= 0)
@@ -988,40 +990,49 @@ final class MobilePlayerOverlay {
                         handedSeason,
                         handedEp,
                         ts -> {
-                            if (ts != null && !closed) {
+                            if (ts != null && !closed && ratingSessionActive()) {
                                 skipEvaluator.applyCommunityTimestamps(epTok, ts);
                             }
                         });
-            } else if (TmdbService.isConfigured(a)) {
-                final SeasonParser.SeasonMeta sm = SeasonParser.parseSeasonMeta(video.title);
-                int epIdx =
-                        PlayerChrome.resolveEpisodeIndexInLine(
-                                a.activeLine, video, ep, a.activeEpisode);
-                final EpisodeNameCleaner.CleanedEpisode ce =
-                        EpisodeNameCleaner.clean(
-                                ep.name, video.title, epIdx >= 0 ? (epIdx + 1) : 1);
-                TmdbService.enrichDetailAsync(
-                        a,
-                        video.title,
-                        sm.seasonNumber,
-                        meta -> {
-                            if (meta == null || closed) return;
-                            TmdbService.lookupIntroDbAsync(
-                                    a,
-                                    meta.tmdbId,
-                                    meta.isTv,
-                                    sm.seasonNumber,
-                                    ce.episodeNumber,
-                                    ts -> {
-                                        if (ts != null && !closed) {
-                                            skipEvaluator.applyCommunityTimestamps(epTok, ts);
-                                        }
-                                    });
-                        });
+            } else {
+                intro = (id, tv) -> {
+                    SeasonParser.SeasonMeta sm = SeasonParser.parseSeasonMeta(video.title);
+                    int epIdx = PlayerChrome.resolveEpisodeIndexInLine(
+                            a.activeLine, video, ep, a.activeEpisode);
+                    EpisodeNameCleaner.CleanedEpisode ce = EpisodeNameCleaner.clean(
+                            ep.name, video.title, epIdx >= 0 ? (epIdx + 1) : 1);
+                    TmdbService.lookupIntroDbAsync(a, id, tv, sm.seasonNumber, ce.episodeNumber,
+                            ts -> {
+                                if (ts != null && !closed && ratingSessionActive())
+                                    skipEvaluator.applyCommunityTimestamps(epTok, ts);
+                            });
+                };
             }
         }
 
+        ratings = new MobileFullscreenRatings(a, site, video, ep, intro, this::syncRatings);
+        ratings.refresh();
         syncPulse();
+    }
+
+    private boolean ratingSessionActive() {
+        return ratings != null && ratings.active();
+    }
+
+    // An engine swap changes fullscreenPlaybackSession without changing the work.
+    // Only a real episode change or teardown revokes this header.
+    void closeRatings() {
+        ratings.close();
+    }
+
+    void mediaSettingsReady() {
+        if (!closed) ratings.refresh();
+    }
+
+    private void syncRatings() {
+        if (!closed && ratings != null && a.playerChrome != null)
+            a.playerChrome.setMobileRatings(ratings.visibleText(
+                    a.controlsVisible, a.playerLocked, a.miniMode, pipMode));
     }
 
     void syncPulse() {
@@ -1091,6 +1102,7 @@ final class MobilePlayerOverlay {
     /** Immediately synchronizes idle capsule, artistic watermark and mini progress bar when HUD visibility toggles. */
     void syncControlsVisibility() {
         if (closed || a.isFinishing()) return;
+        syncRatings();
         refreshHudStatus(false);
         boolean prevControls = lastControlsVisibleForWatermark;
         lastControlsVisibleForWatermark = a.controlsVisible;
@@ -2053,6 +2065,7 @@ final class MobilePlayerOverlay {
 
     void detach() {
         closed = true;
+        ratings.close();
         resetHudSamples();
         stopPositionDragMode(false);
         a.ui.removeCallbacks(pulse);

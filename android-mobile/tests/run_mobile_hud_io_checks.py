@@ -172,6 +172,7 @@ class PlayerChrome {
     boolean progressOnlyMode, isLiveStream;
     View mobileTopStatusRow=new View();
     PlayerChrome(MainActivity a){this.a=a;}
+    void setMobileRatings(String text){mainOnly();}
     // TOP_MASK
     int renders,bat;
     boolean charging;
@@ -180,8 +181,14 @@ class PlayerChrome {
         mainOnly();renders++;bat=level;speed=net;charging=charge;
     }
 }
+class MobileFullscreenRatings {
+    String visibleText(boolean controls,boolean locked,boolean mini,boolean pip){mainOnly();return "";}
+    void close(){mainOnly();}
+}
 class MobilePlayerOverlay {
     MainActivity a;
+    boolean pipMode;
+    final MobileFullscreenRatings ratings=new MobileFullscreenRatings();
     MobilePlayerOverlay(MainActivity host){a=host;host.mobilePlayerOverlay=this;}
     boolean closed,adjustingPosition,lastControlsVisibleForWatermark,mini,corner;
     final View miniBar=new View(),hudCapsule=new View(),watermarkView=new View(),letterboxGlow=null;
@@ -417,6 +424,7 @@ def run(baseline):
     top_mask = ""
     if not baseline:
         overlay += method(o, "private boolean showCornerCapsule(")
+        overlay += method(o, "private void syncRatings()")
         overlay += """
     boolean reading(){return pendingSample!=null;}
     boolean samplesCleared(){return !reading() && lastSample==null;}

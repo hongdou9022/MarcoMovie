@@ -89,6 +89,7 @@ final class PlayerChrome {
     final Button fsBtn;
     final StateGlyph state;
     final TextView resolution;
+    private TextView mobileRatings;
     final Cms.Video chromeVideo;
     private final Cms.Site chromeSite;
     boolean loading = true;
@@ -711,7 +712,7 @@ final class PlayerChrome {
             titleView.setSingleLine(true);
             titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
             titleView.setShadowLayer(a.dp(3), 0, a.dp(1), 0xB8000000);
-            titleCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+            titleCol.addView(mobileTitleRow(), new LinearLayout.LayoutParams(-1, -2));
 
             LinearLayout metaSubRow = a.row();
             metaSubRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2769,6 +2770,42 @@ final class PlayerChrome {
         return !isLiveStream && a.playbackControls != null && a.playbackControls.hasWatchBar();
     }
 
+    // Keep scores inside the existing animated controls. Reserve the complete title
+    // width first, and never create a touch target or a second line over the picture.
+    private LinearLayout mobileTitleRow() {
+        mobileRatings = a.text("", 12f, 0xFFE6EAF0);
+        mobileRatings.setTag("player-mobile-ratings");
+        mobileRatings.setSingleLine(true);
+        mobileRatings.setIncludeFontPadding(false);
+        mobileRatings.setShadowLayer(a.dp(2), 0, a.dp(1), 0xB8000000);
+        mobileRatings.setVisibility(View.GONE);
+        final int gap = a.dp(12);
+        LinearLayout row = new LinearLayout(a) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                boolean show = mobileRatings.length() > 0 && MobileFullscreenRatings.fits(
+                        MeasureSpec.getSize(widthSpec),
+                        android.text.Layout.getDesiredWidth(titleView.getText(), titleView.getPaint()),
+                        android.text.Layout.getDesiredWidth(mobileRatings.getText(), mobileRatings.getPaint()),
+                        gap);
+                mobileRatings.setVisibility(show ? View.VISIBLE : View.GONE);
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        row.setBaselineAligned(false);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.leftMargin = gap;
+        row.addView(mobileRatings, params);
+        return row;
+    }
+
+    void setMobileRatings(String text) {
+        if (mobileRatings == null || text.contentEquals(mobileRatings.getText())) return;
+        mobileRatings.setText(text);
+        if (mobileRatings.getParent() != null) mobileRatings.getParent().requestLayout();
+    }
+
     void setWatchInfo(String text) {
         watchInfo = text;
         String heading = titleView.getText().toString();
@@ -2975,6 +3012,8 @@ final class PlayerChrome {
     }
 
     void switchEpisode(Cms.Episode episode, Cms.Line line) {
+        if (a.mobilePlayerOverlay != null) a.mobilePlayerOverlay.closeRatings();
+        setMobileRatings("");
         cancelEpisodeHoldSwitch();
         hdrSurfaceActive = false;
         PlaybackControls.markSleepTimerInPlaceSwitch();
