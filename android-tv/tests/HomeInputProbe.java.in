@@ -15,10 +15,16 @@ class HomeScreen {
         check(ok != before, message);
     }
 
-    static class Queue extends ArrayDeque<Runnable> {
+    // Android dispatches immediate focus work before already posted timers.
+    static class Queue {
+        final ArrayDeque<Runnable> ready=new ArrayDeque<>(), delayed=new ArrayDeque<>();
         long delay;
-        void postDelayed(Runnable work, long ms) { delay=ms; add(work); }
-        void post(Runnable work) { add(work); }
+        void postDelayed(Runnable work, long ms) { delay=ms; delayed.add(work); }
+        void post(Runnable work) { ready.add(work); }
+        int size() { return ready.size()+delayed.size(); }
+        boolean isEmpty() { return size()==0; }
+        Runnable remove() { return (ready.isEmpty()?delayed:ready).remove(); }
+        void remove(Runnable work) { ready.remove(work); delayed.remove(work); }
         void removeCallbacks(Runnable work) { remove(work); }
         void drain() {
             int limit = 500;
@@ -151,7 +157,9 @@ class HomeScreen {
         int generation,homeKeySequence;
         boolean startupResumed,destroyed;
         boolean layoutReady;
-        int phoneticStarts;
+        int phoneticStarts, updateCallbacks;
+        View focusAtUpdate;
+        void maybeShowUpdate() { updateCallbacks++; focusAtUpdate=View.focus; }
         boolean foreground=true;
         Object player;
         Runnable parkedPhoneticWarmup;
@@ -360,13 +368,17 @@ class HomeScreen {
                     a.restore(a.current);
                 };
                 a.openStartupHomeIfResumed();
-                check(a.ui.size()==(resumed ? 1 : 0), "wait for resume");
+                check(a.ui.ready.size()==(resumed ? 1 : 0), "wait for resume");
+                if (!resumed) check(a.ui.isEmpty(), "no timers before resume");
                 a.startupResumed=true;
                 a.openStartupHomeIfResumed();
                 a.openStartupHomeIfResumed();
-                check(a.ui.size()==1, "one initial focus task");
+                check(a.ui.ready.size()==1, "one initial focus task");
+                check(a.ui.delayed.size()==(before ? 0 : 1), "one deferred update notice");
                 a.ui.drain();
                 View target=View.focus;
+                if (!before) check(a.updateCallbacks==1 && a.focusAtUpdate==target,
+                        "initial focus resolved before the update callback");
                 if (empty) {
                     check("primary".equals(target.tag) && a.current.retainedHome==null, "empty home");
                     check(h.key(19,0) && a.homeDock.items[0].hasFocus(), "empty home Up to dock");

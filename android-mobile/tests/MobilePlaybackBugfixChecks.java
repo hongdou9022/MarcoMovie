@@ -101,8 +101,11 @@ public final class MobilePlaybackBugfixChecks {
                         && restore.contains("applyMobileSystemBars(true)")
                         && !restore.contains("refresh()"),
                 "Bug9 focused wake requests live insets and relayout without replacing playback");
+        String focus = activity.substring(end, activity.indexOf("if (!focus)", end));
+        String gained = focus.substring(focus.indexOf("if (focus)"), focus.indexOf('}'));
+        int restoreHud = gained.indexOf("restoreFullscreenHudOnWindowReturn();");
         check(
-                activity.contains("if (focus) restoreFullscreenHudOnWindowReturn();")
+                restoreHud >= 0
                         && activity.substring(
                                         activity.indexOf("protected void onResume()"),
                                         activity.indexOf("protected void onPause()"))
@@ -110,6 +113,20 @@ public final class MobilePlaybackBugfixChecks {
                         && chrome.substring(chrome.indexOf("void relayout()"))
                                 .contains("MobileHudViewport.fromLayout("),
                 "Bug9 focus and resume use the corrected geometry even without a bounds change");
+        String pending =
+                activity.substring(
+                        activity.indexOf("private void showPendingUpdateOnReturn()"),
+                        activity.indexOf("final Runnable automaticUpdate"));
+        int cancel = pending.indexOf("ui.removeCallbacks(pendingUpdateNotice);");
+        check(
+                gained.indexOf("showPendingUpdateOnReturn();") > restoreHud
+                        && activity.contains("if (s == current) showPendingUpdateOnReturn();")
+                        && pending.contains("!foreground || current == null || !current.home")
+                        && cancel >= 0
+                        && pending.indexOf("ui.postDelayed(pendingUpdateNotice,", cancel) > cancel
+                        && activity.substring(activity.indexOf("protected void onPause()"))
+                                .contains("ui.removeCallbacks(pendingUpdateNotice);"),
+                "CT-145 restore HUD first and coalesce pending notices on the foreground home only");
     }
 
     private static void testBug1DolbyVisionColorAndRouting(File srcRoot) throws Exception {

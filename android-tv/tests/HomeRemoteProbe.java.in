@@ -56,7 +56,14 @@ class HomeRemoteProbe {
         boolean suppressNextReveal;
         TvScrollView(){super("scroll");}
     }
-    static class Queue extends ArrayDeque<Runnable>{void post(Runnable r){add(r);} void drain(){while(!isEmpty())remove().run();}}
+    static class Queue extends ArrayDeque<Runnable>{
+        final ArrayDeque<Runnable> delayed=new ArrayDeque<>();
+        void post(Runnable r){add(r);}
+        void postDelayed(Runnable r,long ms){check(ms>0,"notice must yield to focus");delayed.add(r);}
+        void drain(){
+            while(!isEmpty() || !delayed.isEmpty()) (isEmpty()?delayed.remove():remove()).run();
+        }
+    }
     static class Screen {
         boolean home=true; int scroll; String focus,homeReturnFocus;
         HomeScreen retainedHome,homeState,retainedSearch;
@@ -65,6 +72,9 @@ class HomeRemoteProbe {
         final Queue ui=new Queue(); int generation,homeKeySequence; boolean modal; long perfKeyEntryNs;
         Screen current=new Screen(); Dock homeDock=new Dock(this);
         View root=new View("root"),body=root,scroll=new TvScrollView(),tvInitialFocus,autoFocus;
+        View focusAtUpdate;
+        int updateCallbacks;
+        void maybeShowUpdate(){focusAtUpdate=View.focus;updateCallbacks++;}
         View getCurrentFocus(){return View.focus;}
         boolean isTvDevice(){return true;} boolean isOwnModalDialogShowing(){return modal;}
         boolean isInsideBlockedDescendant(View v){return false;}
@@ -185,6 +195,8 @@ class HomeRemoteProbe {
         compare(a.current.retainedHome==null,"empty welcome clears previous home");
         h.welcome(primary);a.restore(a.current);h.dock.requestFocus();h.key(22);a.ui.drain();
         compare(a.homeDock.items[1].hasFocus(),"welcome and restore preserve newer remote input");
+        if(!before) check(a.updateCallbacks==2 && a.focusAtUpdate==a.homeDock.items[1],
+                "delayed update callback observes the user's latest focus");
         a.current.focus="primary";a.current.scroll=72;
         a.restore(a.current);a.generation++;h.dock.requestFocus();a.scroll.scrollY=0;a.ui.drain();
         compare(h.dock.hasFocus()&&a.scroll.scrollY==0,"ignore stale restore on same screen");
