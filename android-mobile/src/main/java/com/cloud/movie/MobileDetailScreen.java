@@ -4412,23 +4412,11 @@ final class MobileDetailScreen {
                     if (profile != TmdbService.website(a) || ratingOwner != CloudTvSession.get(a).generation())
                         return;
                     int id = ratingState.lookupId;
-                    TmdbService.SmartDetailQuery query = TmdbService.buildSmartDetailQuery(target);
-                    String title = query == null ? safeTrim(target.title) : query.title;
-                    String year = query == null ? safeTrim(target.year) : query.year;
-                    String type = query == null ? "" : query.preferredType;
-                    if (binding[0] != null) {
-                        title = binding[0].optString("title", title);
-                        year = binding[0].optString("year", year);
-                        type = binding[0].optString("kind", type);
-                    }
-                    String kind = id > 0 ? (ratingState.lookupTv ? "show" : "movie")
-                            : "movie".equals(type) ? "movie" : "tv".equals(type) ? "show" : "any";
-                    final String mKey = request + "|" + id + "|" + kind;
+                    final String mKey = request + "|" + id + "|" + ratingState.lookupTv;
                     if (mKey.equals(mdblistLookupKey[0])) return;
                     mdblistLookupKey[0] = mKey;
                     TrackingRatingService.lookupMdblistAsync(
-                            a, title, activeTmdbOriginalTitle, year, id, kind,
-                            ratingState.refreshMissing,
+                            a, target, binding[0], id, ratingState.lookupTv, ratingState.refreshMissing,
                             mr -> {
                                 if (mr == null || a.isFinishing() || ticket != a.generation
                                         || a.current != screen || target != activeVideoRef[0]
@@ -5139,6 +5127,7 @@ final class MobileDetailScreen {
                             v.description = fallbackDesc;
                         }
                     }
+                    if (s == curSite) v.inheritRatingHints(listing);
                     if (!ratingLookupKey(v).equals(ratingLookupKey(activeVideoRef[0]))) {
                         activeDoubanYear =
                                 activeDoubanCountries =

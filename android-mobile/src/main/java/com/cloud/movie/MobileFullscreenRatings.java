@@ -109,18 +109,8 @@ final class MobileFullscreenRatings {
     private void lookupList(int request, JSONObject binding) {
         if (!current(request) || requestedList || !wantsList(scores.profile)) return;
         requestedList = true;
-        TmdbService.SmartDetailQuery q = TmdbService.buildSmartDetailQuery(video);
-        String title = q == null ? "" : q.title;
-        String year = q == null ? "" : q.year;
-        String type = q == null ? "" : q.preferredType;
-        if (binding != null) {
-            title = binding.optString("title", title);
-            year = binding.optString("year", year);
-            type = binding.optString("kind", type);
-        }
-        String kind = scores.lookupId > 0 ? (scores.lookupTv ? "show" : "movie")
-                : "movie".equals(type) ? "movie" : "tv".equals(type) ? "show" : "any";
-        TrackingRatingService.lookupMdblistAsync(a, title, "", year, scores.lookupId, kind, false,
+        TrackingRatingService.lookupMdblistAsync(
+                a, video, binding, scores.lookupId, scores.lookupTv, false,
                 result -> {
                     if (result == null || !current(request)) return;
                     scores.accept(result);
