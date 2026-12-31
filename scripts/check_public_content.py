@@ -104,7 +104,22 @@ TV_DANMU_HOSTS = {
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
+    'docs/client-upgrade/client-releases.md': {'https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow'},
     'scripts/test_cloudtv_updates.mjs': {'https://testflight.apple.com/join/T123'},
+    # All clients validate every entry of the common signed index, including the Apple link.
+    'android-mobile/src/main/java/com/cloud/movie/CloudTvUpdateManifest.java': {
+        'https://apps.apple.com/', 'https://testflight.apple.com/join/',
+    },
+    'android-tv/src/main/java/com/cloud/movie/tv/TvUpdateManifest.java': {
+        'https://apps.apple.com/', 'https://testflight.apple.com/join/',
+    },
+    'android-mobile/tests/run_mobile_site_update_checks.py': {
+        'https://apps.apple.com/us/app/name/id123', 'https://testflight.apple.com/join/ABC',
+        'https://testflight.apple.com/join/ABC?redirect=1',
+    },
+    'android-tv/tests/TvStationUpdateChecks.java': {
+        'https://apps.apple.com/cn/app/fixture/id123', 'https://testflight.apple.com/join/Test123',
+    },
     'web/admin/src/updates-page.js': {'https://gh-proxy.org/', 'https://ghfast.top/'},
     'web/tests/browser-updates.mjs': {'https://cdn.example.org/cache'},
     # Reviewed download prefixes, never used for credentials or fetching the index.
@@ -195,6 +210,14 @@ _REFERENCE_URLS['android-mobile/tests/MobileDanmuRuntimeChecks.java'].update({
 })
 
 TEST_AUTHORITIES = {
+    'android-mobile/tests/MobileSiteUpdateChecks.java.in': {
+        'cdn.example.org', 'cdn.example.org:443', 'user@cdn.example.org', 'user@release-assets.githubusercontent.com',
+    },
+    'android-mobile/tests/run_mobile_site_update_checks.py': {'cdn.example.org'},
+    'android-tv/tests/TvStationUpdateChecks.java': {
+        'a.example.org', 'b.example.org', 'a.org', 'a.org:443', 'user@a.org', 'a.internal',
+        'objects.githubusercontent.com', 'objects.githubusercontent.com:443', 'release-assets.githubusercontent.com@a.org',
+    },
     'web/tests/updates.integration.mjs': {
         'host', 'q.4', 'user@github.com', 'x.local', 'cdn.example.org', 'CDN.example.org',
     },
@@ -350,6 +373,7 @@ CONFORMANCE_INPUT_SHA256 = {
 
 # Only these reviewed SSRF/LAN boundary unit tests may assert 192.168.x.x matching.
 LAN_IP_TEST_FILES = {
+    'android-tv/tests/TvStationUpdateChecks.java',
     'web/tests/feed-url.test.mjs',
     'flutter/test/adversarial_f8_test.dart',
     'flutter/test/security_hardening_test.dart',

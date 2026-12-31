@@ -295,6 +295,7 @@ jobs:
           python android-tv/tests/run_hq_upgrade_checks.py
           python android-tv/tests/run_tv_ux_optimization_checks.py
           python android-tv/tests/run_tv_061_feedback_checks.py
+          python android-tv/tests/run_tv_station_updates_checks.py
           python android-tv/tests/run_tv_063_optimization_checks.py
           python android-tv/tests/run_tv_063_batch2_checks.py
           python android-tv/tests/run_tv_063_batch3_checks.py
@@ -385,6 +386,11 @@ jobs:
           python android-mobile/tests/run_review_fix_checks.py
           python android-mobile/tests/run_guard_checks.py
           python android-mobile/tests/run_conformance_checks.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.3"
+      - name: Check signed website updates for phone and tablet
+        run: python android-mobile/tests/run_mobile_site_update_checks.py
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Android-Mobile-APK
