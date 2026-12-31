@@ -428,9 +428,11 @@ public class CloudTvClientFlowChecks {
             check(
                     s.metadata().tmdbKey.startsWith("fixture-"),
                     "metadata restored with own sealed session");
-            check(s.verifiedMetadata() == MobileWebsiteMetadata.EMPTY,
+            check(
+                    s.verifiedMetadata() == MobileWebsiteMetadata.EMPTY,
                     "sealed metadata cannot authorize a provider before identity verification");
-            check(!s.syncMetadata(s.generation()) && s.verifiedMetadata() == s.metadata(),
+            check(
+                    !s.syncMetadata(s.generation()) && s.verifiedMetadata() == s.metadata(),
                     "verified cold 304 enables the original profile without a new payload");
             mode = "bad-profile";
             try {
@@ -454,7 +456,8 @@ public class CloudTvClientFlowChecks {
             check(
                     s.syncMetadata(s.generation()) && s.metadata().revision < 0,
                     "denied resource drops profile");
-            check(s.verifiedMetadata() == MobileWebsiteMetadata.EMPTY,
+            check(
+                    s.verifiedMetadata() == MobileWebsiteMetadata.EMPTY,
                     "denied media profile no longer authorizes providers");
             mode = "";
             check(s.syncMetadata(s.generation()), "profile refreshed");

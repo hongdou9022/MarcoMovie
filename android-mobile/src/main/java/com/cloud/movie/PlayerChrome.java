@@ -2780,17 +2780,24 @@ final class PlayerChrome {
         mobileRatings.setShadowLayer(a.dp(2), 0, a.dp(1), 0xB8000000);
         mobileRatings.setVisibility(View.GONE);
         final int gap = a.dp(12);
-        LinearLayout row = new LinearLayout(a) {
-            @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                boolean show = mobileRatings.length() > 0 && MobileFullscreenRatings.fits(
-                        MeasureSpec.getSize(widthSpec),
-                        android.text.Layout.getDesiredWidth(titleView.getText(), titleView.getPaint()),
-                        android.text.Layout.getDesiredWidth(mobileRatings.getText(), mobileRatings.getPaint()),
-                        gap);
-                mobileRatings.setVisibility(show ? View.VISIBLE : View.GONE);
-                super.onMeasure(widthSpec, heightSpec);
-            }
-        };
+        LinearLayout row =
+                new LinearLayout(a) {
+                    @Override
+                    protected void onMeasure(int widthSpec, int heightSpec) {
+                        boolean show =
+                                mobileRatings.length() > 0
+                                        && MobileFullscreenRatings.fits(
+                                                MeasureSpec.getSize(widthSpec),
+                                                android.text.Layout.getDesiredWidth(
+                                                        titleView.getText(), titleView.getPaint()),
+                                                android.text.Layout.getDesiredWidth(
+                                                        mobileRatings.getText(),
+                                                        mobileRatings.getPaint()),
+                                                gap);
+                        mobileRatings.setVisibility(show ? View.VISIBLE : View.GONE);
+                        super.onMeasure(widthSpec, heightSpec);
+                    }
+                };
         row.setBaselineAligned(false);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));

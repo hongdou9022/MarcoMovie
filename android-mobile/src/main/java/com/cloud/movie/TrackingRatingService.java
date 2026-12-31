@@ -270,8 +270,7 @@ final class TrackingRatingService {
         return selectMdblist(raw, "", expectedYear, isTv ? "show" : "movie");
     }
 
-    static MdblistSearchHit selectMdblist(
-            String raw, String title, String year, String kind) {
+    static MdblistSearchHit selectMdblist(String raw, String title, String year, String kind) {
         if (raw == null) return null;
         try {
             JSONObject body = new JSONObject(raw);
@@ -288,16 +287,26 @@ final class TrackingRatingService {
                 if (type.isEmpty() && !"any".equals(kind)) type = kind;
                 if (!"movie".equals(type) && !"show".equals(type)) continue;
                 if (!"any".equals(kind) && !kind.equals(type)) continue;
-                if (!want.isEmpty() && !want.equals(TmdbService.compactTitleKey(Cms.optSafeString(item, "title")))
-                        && !want.equals(TmdbService.compactTitleKey(Cms.optSafeString(item, "original_title")))
-                        && !want.equals(TmdbService.compactTitleKey(Cms.optSafeString(item, "name")))) continue;
-                if (year.matches("(19|20)[0-9]{2}") && !year.equals(Cms.optSafeString(item, "year")))
+                if (!want.isEmpty()
+                        && !want.equals(
+                                TmdbService.compactTitleKey(Cms.optSafeString(item, "title")))
+                        && !want.equals(
+                                TmdbService.compactTitleKey(
+                                        Cms.optSafeString(item, "original_title")))
+                        && !want.equals(
+                                TmdbService.compactTitleKey(Cms.optSafeString(item, "name"))))
                     continue;
+                if (year.matches("(19|20)[0-9]{2}")
+                        && !year.equals(Cms.optSafeString(item, "year"))) continue;
                 int tm = extractMdblistTmdbId(item);
                 String im = extractMdblistImdbId(item);
                 if (tm <= 0 && !im.matches("tt[0-9]+")) continue;
-                if (best != null && (!best.mediaType.equals(type) || tm != best.tmdbId
-                        || (!im.isEmpty() && !best.imdbId.isEmpty() && !im.equals(best.imdbId)))) return null;
+                if (best != null
+                        && (!best.mediaType.equals(type)
+                                || tm != best.tmdbId
+                                || (!im.isEmpty()
+                                        && !best.imdbId.isEmpty()
+                                        && !im.equals(best.imdbId)))) return null;
                 best = new MdblistSearchHit(tm, im, extractMdblistScore(item), type);
             }
             return best;
@@ -307,8 +316,10 @@ final class TrackingRatingService {
     }
 
     private static boolean validResponse(JSONObject body) {
-        return body.optBoolean("response", true) && body.optBoolean("success", true)
-                && body.isNull("error") && !body.has("documentation");
+        return body.optBoolean("response", true)
+                && body.optBoolean("success", true)
+                && body.isNull("error")
+                && !body.has("documentation");
     }
 
     static boolean validDetail(JSONObject data, int id, String imdb, String kind) {
@@ -340,8 +351,13 @@ final class TrackingRatingService {
             for (int i = 0; i < ratings.length(); i++) {
                 JSONObject item = ratings.optJSONObject(i);
                 if (item == null) continue;
-                String src = Cms.optSafeString(item, "source").trim().toLowerCase(Locale.ROOT)
-                        .replace("_", "").replace("-", "").replace(" ", "");
+                String src =
+                        Cms.optSafeString(item, "source")
+                                .trim()
+                                .toLowerCase(Locale.ROOT)
+                                .replace("_", "")
+                                .replace("-", "")
+                                .replace(" ", "");
                 double val = item.isNull("value") ? 0.0 : item.optDouble("value", 0.0);
                 boolean normalized = !(val > 0);
                 if (normalized) {
@@ -572,7 +588,9 @@ final class TrackingRatingService {
         try {
             JSONObject body = new JSONObject(raw);
             JSONArray search = body.optJSONArray("search");
-            return validResponse(body) && search != null && search.length() == 0
+            return validResponse(body)
+                    && search != null
+                    && search.length() == 0
                     && (!body.has("total") || body.optInt("total", -1) == 0);
         } catch (Exception malformed) {
             return false;
@@ -582,13 +600,23 @@ final class TrackingRatingService {
     // A TMDB number alone is not globally unique: movie and show have separate namespaces.
     // Resolve a title once, then read/cache only a validated, nonempty provider detail response.
     private static String resolveMdblist(
-            MainActivity a, String key, String title, Cms.RatingAlias alias, String year, int id, String kind,
-            Lookup lookup, MultiRating out) throws Exception {
+            MainActivity a,
+            String key,
+            String title,
+            Cms.RatingAlias alias,
+            String year,
+            int id,
+            String kind,
+            Lookup lookup,
+            MultiRating out)
+            throws Exception {
         MdblistSearchHit hit = null;
         if (id <= 0) {
             if (TmdbService.compactTitleKey(title).isEmpty()) return null;
-            String search = lookup.get(buildMdblistSearchUrl(
-                    "https://api.mdblist.com", key, title, year, kind));
+            String search =
+                    lookup.get(
+                            buildMdblistSearchUrl(
+                                    "https://api.mdblist.com", key, title, year, kind));
             hit = selectMdblist(search, title, year, kind);
             // A rate limit, ambiguous result, or partial page must never trigger a
             // second guess. A confirmed zero is the only reason to try an alias.
@@ -599,8 +627,10 @@ final class TrackingRatingService {
                     a.phoneticReady.await(500, java.util.concurrent.TimeUnit.MILLISECONDS);
                 PhoneticSearchIndex index = a.phonetic;
                 if (index == null || index.matches(title, alias.name)) return null;
-                String second = lookup.get(buildMdblistSearchUrl(
-                        "https://api.mdblist.com", key, alias.name, year, kind));
+                String second =
+                        lookup.get(
+                                buildMdblistSearchUrl(
+                                        "https://api.mdblist.com", key, alias.name, year, kind));
                 hit = selectMdblist(second, alias.name, year, kind);
             }
             if (hit == null) return null;
@@ -609,9 +639,13 @@ final class TrackingRatingService {
         }
         if (!"movie".equals(kind) && !"show".equals(kind)) return null;
         String imdb = hit == null ? "" : hit.imdbId;
-        String raw = id > 0
-                ? lookup.get(buildMdblistUrl("https://api.mdblist.com", key, id, "show".equals(kind)))
-                : lookup.get(buildMdblistImdbUrl("https://api.mdblist.com", key, imdb, kind));
+        String raw =
+                id > 0
+                        ? lookup.get(
+                                buildMdblistUrl(
+                                        "https://api.mdblist.com", key, id, "show".equals(kind)))
+                        : lookup.get(
+                                buildMdblistImdbUrl("https://api.mdblist.com", key, imdb, kind));
         if (raw != null && !validDetail(new JSONObject(raw), id, imdb, kind)) return null;
         if (raw != null) parseMdblistResponse(raw, out);
         if (out.mdblistScore == 0 && hit != null && hit.score > 0) {
@@ -624,8 +658,12 @@ final class TrackingRatingService {
     }
 
     static void lookupMdblistAsync(
-            final MainActivity a, Cms.Video video, JSONObject binding,
-            final int tmdbId, boolean tv, final boolean refreshMissing,
+            final MainActivity a,
+            Cms.Video video,
+            JSONObject binding,
+            final int tmdbId,
+            boolean tv,
+            final boolean refreshMissing,
             final Callback<MultiRating> callback) {
         if (a == null || video == null || callback == null) return;
         final MobileWebsiteMetadata profile = TmdbService.website(a);
@@ -651,13 +689,26 @@ final class TrackingRatingService {
             year = date;
             kind = "movie".equals(type) ? "movie" : "tv".equals(type) ? "show" : "any";
             Cms.RatingAlias hint = video.ratingAlias;
-            alias = binding == null && (profile.list || profile.rotten) && hint != null
-                    && hint.title.equals(title) && hint.year.equals(year) && hint.type.equals(type)
-                    ? hint : null;
+            alias =
+                    binding == null
+                                    && (profile.list || profile.rotten)
+                                    && hint != null
+                                    && hint.title.equals(title)
+                                    && hint.year.equals(year)
+                                    && hint.type.equals(type)
+                            ? hint
+                            : null;
         }
-        final String identity = tmdbId > 0 ? Integer.toString(tmdbId)
-                : new JSONArray().put(title).put(alias == null ? "" : alias.name).put(year).toString();
-        final String cacheKey = TmdbService.providerCacheKey(a, profile, "mdb/" + kind + "/" + identity);
+        final String identity =
+                tmdbId > 0
+                        ? Integer.toString(tmdbId)
+                        : new JSONArray()
+                                .put(title)
+                                .put(alias == null ? "" : alias.name)
+                                .put(year)
+                                .toString();
+        final String cacheKey =
+                TmdbService.providerCacheKey(a, profile, "mdb/" + kind + "/" + identity);
         if (cacheKey.isEmpty()) return;
         Context ctx = a.getApplicationContext();
         a.submitPage(
@@ -669,27 +720,43 @@ final class TrackingRatingService {
                         try {
                             JSONObject data = new JSONObject(cached);
                             String type = "any".equals(kind) ? mediaKind(data) : kind;
-                            if (validDetail(data, tmdbId, "", type)) parseMdblistResponse(cached, r);
+                            if (validDetail(data, tmdbId, "", type))
+                                parseMdblistResponse(cached, r);
                         } catch (Exception malformed) {
                             // A truncated file must fall through to the network.
                         }
                     }
                     if (!hasParsedMdblistRating(r)) {
                         try {
-                            String body = resolveMdblist(a, profile.listKey, title, alias, year,
-                                    tmdbId, kind, url -> ticket == a.generation
-                                            && TmdbService.website(a) == profile
-                                            ? fetchMdblistBodyOk(url) : null, r);
+                            String body =
+                                    resolveMdblist(
+                                            a,
+                                            profile.listKey,
+                                            title,
+                                            alias,
+                                            year,
+                                            tmdbId,
+                                            kind,
+                                            url ->
+                                                    ticket == a.generation
+                                                                    && TmdbService.website(a)
+                                                                            == profile
+                                                            ? fetchMdblistBodyOk(url)
+                                                            : null,
+                                            r);
                             if (body != null && TmdbService.website(a) == profile)
                                 writeMdblistCache(ctx, cacheKey, body);
                         } catch (Exception ignored) {
                             // Provider exceptions may contain the authenticated URL.
                         }
                     }
-                    a.ui.post(() -> {
-                        if (!a.isFinishing() && !a.isDestroyed() && ticket == a.generation
-                                && TmdbService.website(a) == profile) callback.onResult(r);
-                    });
+                    a.ui.post(
+                            () -> {
+                                if (!a.isFinishing()
+                                        && !a.isDestroyed()
+                                        && ticket == a.generation
+                                        && TmdbService.website(a) == profile) callback.onResult(r);
+                            });
                 });
     }
 
@@ -746,8 +813,12 @@ final class TrackingRatingService {
                                     buildMdblistUrl(
                                             "https://api.mdblist.com", mdbKey, tmdbId, isTv);
                             String raw = fetchMdblistBodyOk(url);
-                            if (raw != null && validDetail(new JSONObject(raw), tmdbId, "",
-                                    isTv ? "show" : "movie")) parseMdblistResponse(raw, r);
+                            if (raw != null
+                                    && validDetail(
+                                            new JSONObject(raw),
+                                            tmdbId,
+                                            "",
+                                            isTv ? "show" : "movie")) parseMdblistResponse(raw, r);
                         } catch (Exception ignored) {
                             // Never log URL or exception message that might carry apikey.
                         }

@@ -39,7 +39,8 @@ final class CloudTvSession {
         Identity owner = currentIdentity;
         MobileWebsiteMetadata snapshot = media;
         return owner != null && verifiedVip && owner == currentIdentity
-                ? snapshot : MobileWebsiteMetadata.EMPTY;
+                ? snapshot
+                : MobileWebsiteMetadata.EMPTY;
     }
 
     private volatile MobileWebsiteDrives drives = MobileWebsiteDrives.empty();

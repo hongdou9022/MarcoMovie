@@ -73,7 +73,8 @@ final class MobileWebsiteMetadata {
     private static String endpoint(JSONObject o, String field) throws Exception {
         String raw = o.optString(field, "");
         if (raw.isEmpty()) return "";
-        if (raw.length() > MAX_PROXY_LENGTH || !"enabled".equals(o.getString("mode"))) throw invalid();
+        if (raw.length() > MAX_PROXY_LENGTH || !"enabled".equals(o.getString("mode")))
+            throw invalid();
         URI uri;
         try {
             uri = new URI(raw);

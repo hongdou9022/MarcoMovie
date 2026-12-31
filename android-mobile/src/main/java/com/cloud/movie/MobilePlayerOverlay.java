@@ -973,7 +973,8 @@ final class MobilePlayerOverlay {
         String siteKey = site == null || site.key == null ? "" : site.key;
         boolean offlineOrLive = "live".equals(siteKey) || "download".equals(siteKey);
         MobileFullscreenRatings.Intro intro = null;
-        if (!offlineOrLive && !a.privateMode
+        if (!offlineOrLive
+                && !a.privateMode
                 && video != null
                 && ep != null
                 && (manualIntro <= 0 || manualOutro <= 0)
@@ -995,18 +996,26 @@ final class MobilePlayerOverlay {
                             }
                         });
             } else {
-                intro = (id, tv) -> {
-                    SeasonParser.SeasonMeta sm = SeasonParser.parseSeasonMeta(video.title);
-                    int epIdx = PlayerChrome.resolveEpisodeIndexInLine(
-                            a.activeLine, video, ep, a.activeEpisode);
-                    EpisodeNameCleaner.CleanedEpisode ce = EpisodeNameCleaner.clean(
-                            ep.name, video.title, epIdx >= 0 ? (epIdx + 1) : 1);
-                    TmdbService.lookupIntroDbAsync(a, id, tv, sm.seasonNumber, ce.episodeNumber,
-                            ts -> {
-                                if (ts != null && !closed && ratingSessionActive())
-                                    skipEvaluator.applyCommunityTimestamps(epTok, ts);
-                            });
-                };
+                intro =
+                        (id, tv) -> {
+                            SeasonParser.SeasonMeta sm = SeasonParser.parseSeasonMeta(video.title);
+                            int epIdx =
+                                    PlayerChrome.resolveEpisodeIndexInLine(
+                                            a.activeLine, video, ep, a.activeEpisode);
+                            EpisodeNameCleaner.CleanedEpisode ce =
+                                    EpisodeNameCleaner.clean(
+                                            ep.name, video.title, epIdx >= 0 ? (epIdx + 1) : 1);
+                            TmdbService.lookupIntroDbAsync(
+                                    a,
+                                    id,
+                                    tv,
+                                    sm.seasonNumber,
+                                    ce.episodeNumber,
+                                    ts -> {
+                                        if (ts != null && !closed && ratingSessionActive())
+                                            skipEvaluator.applyCommunityTimestamps(epTok, ts);
+                                    });
+                        };
             }
         }
 
@@ -1031,8 +1040,8 @@ final class MobilePlayerOverlay {
 
     private void syncRatings() {
         if (!closed && ratings != null && a.playerChrome != null)
-            a.playerChrome.setMobileRatings(ratings.visibleText(
-                    a.controlsVisible, a.playerLocked, a.miniMode, pipMode));
+            a.playerChrome.setMobileRatings(
+                    ratings.visibleText(a.controlsVisible, a.playerLocked, a.miniMode, pipMode));
     }
 
     void syncPulse() {

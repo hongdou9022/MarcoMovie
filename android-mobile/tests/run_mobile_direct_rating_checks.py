@@ -1,5 +1,6 @@
 """CT-144. Run the actual direct-watch score callbacks with a deterministic UI queue and fake transports."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,8 +11,17 @@ SRC = TESTS.parent / "src/main/java/com/cloud/movie"
 
 
 def between(text, start, stop):
-    first = text.index(start)
-    return text[first:text.index(stop, first)]
+    # AOSP formatting can wrap an assignment between the name and its value.
+    # Locate both markers across line breaks, then copy the original Java verbatim.
+    def locate(marker, offset):
+        pattern = r"\s+".join(re.escape(word) for word in marker.split())
+        match = re.compile(pattern).search(text, offset)
+        if not match:
+            raise ValueError(f"Java marker not found: {marker}")
+        return match.start()
+
+    first = locate(start, 0)
+    return text[first:locate(stop, first)]
 
 
 def watch_callbacks():

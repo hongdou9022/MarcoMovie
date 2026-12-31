@@ -20,8 +20,13 @@ final class MobileFullscreenRatings {
     private boolean closed, requestedList;
     private String label = "";
 
-    MobileFullscreenRatings(MainActivity activity, Cms.Site site, Cms.Video video, Cms.Episode ep,
-            Intro intro, Runnable redraw) {
+    MobileFullscreenRatings(
+            MainActivity activity,
+            Cms.Site site,
+            Cms.Video video,
+            Cms.Episode ep,
+            Intro intro,
+            Runnable redraw) {
         a = activity;
         this.site = site;
         this.video = video;
@@ -33,7 +38,10 @@ final class MobileFullscreenRatings {
     }
 
     boolean active() {
-        return !closed && !a.privateMode && !a.isFinishing() && !a.isDestroyed()
+        return !closed
+                && !a.privateMode
+                && !a.isFinishing()
+                && !a.isDestroyed()
                 && page == a.generation
                 && owner == CloudTvSession.get(a).generation();
     }
@@ -49,8 +57,12 @@ final class MobileFullscreenRatings {
     }
 
     void refresh() {
-        if (!active() || video == null || site == null || episode == null
-                || "live".equals(site.key) || "download".equals(site.key)
+        if (!active()
+                || video == null
+                || site == null
+                || episode == null
+                || "live".equals(site.key)
+                || "download".equals(site.key)
                 || "qa_fixture".equals(site.key)
                 || (video.poster != null && video.poster.startsWith("fixture://"))) return;
         MobileWebsiteMetadata profile = TmdbService.website(a);
@@ -63,10 +75,13 @@ final class MobileFullscreenRatings {
         boolean wantVote = profile.tmdb && !profile.tmdbKey.isEmpty();
         if (!wantVote && !wantList && (intro == null || profile.tmdbKey.isEmpty())) return;
 
-        JSONObject binding = TmdbService.ratingBinding(
-                video, null, false, MobileSeriesScrape.load(a, site, video));
+        JSONObject binding =
+                TmdbService.ratingBinding(
+                        video, null, false, MobileSeriesScrape.load(a, site, video));
         // An inline handoff carries the explicitly typed ID of this episode.
-        if (binding == null && episode.media != null && episode.media.has("_isTv")
+        if (binding == null
+                && episode.media != null
+                && episode.media.has("_isTv")
                 && episode.media.optInt("_tmdbId") > 0) {
             Cms.Video handoff = new Cms.Video();
             String id = Integer.toString(episode.media.optInt("_tmdbId"));
@@ -76,7 +91,8 @@ final class MobileFullscreenRatings {
         }
         final JSONObject selected = binding;
         int known = TmdbService.boundTmdbId(selected);
-        if (known > 0) matched(request, selected, known, !"movie".equals(selected.optString("kind")), 0);
+        if (known > 0)
+            matched(request, selected, known, !"movie".equals(selected.optString("kind")), 0);
         if (profile.tmdbKey.isEmpty() || (known > 0 && !wantVote)) {
             lookupList(request, selected);
             return;
@@ -84,9 +100,10 @@ final class MobileFullscreenRatings {
 
         // Share the exact work match with community intro lookup. No translation,
         // credits processing or season artwork is required for the player header.
-        TmdbService.DetailCallback callback = new TmdbService.DetailCallback(
-                (id, tv, vote) -> matched(request, selected, id, tv, vote),
-                () -> lookupList(request, selected));
+        TmdbService.DetailCallback callback =
+                new TmdbService.DetailCallback(
+                        (id, tv, vote) -> matched(request, selected, id, tv, vote),
+                        () -> lookupList(request, selected));
         if (selected != null) TmdbService.enrichDetailByBindingAsync(a, selected, video, callback);
         else TmdbService.enrichDetailAsync(a, video, callback);
     }
@@ -110,7 +127,12 @@ final class MobileFullscreenRatings {
         if (!current(request) || requestedList || !wantsList(scores.profile)) return;
         requestedList = true;
         TrackingRatingService.lookupMdblistAsync(
-                a, video, binding, scores.lookupId, scores.lookupTv, false,
+                a,
+                video,
+                binding,
+                scores.lookupId,
+                scores.lookupTv,
+                false,
                 result -> {
                     if (result == null || !current(request)) return;
                     scores.accept(result);
@@ -138,7 +160,8 @@ final class MobileFullscreenRatings {
 
     String visibleText(boolean controls, boolean locked, boolean mini, boolean pip) {
         return controls && !locked && !mini && !pip && !label.isEmpty() && current(scores.request)
-                ? label : "";
+                ? label
+                : "";
     }
 
     static boolean fits(int width, float title, float rating, int gap) {

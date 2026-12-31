@@ -67,15 +67,16 @@ final class TmdbService {
             ratingsOnly = true;
         }
 
-        @Override public void onResult(EnrichedMeta meta) {
+        @Override
+        public void onResult(EnrichedMeta meta) {
             done.onResult(meta);
         }
     }
 
     // Report an unambiguous search hit before waiting for credits, translations or
     // season artwork. A direct TMDB vote supersedes a lower precision MDBList vote.
-    private static void matched(MainActivity a, Callback<EnrichedMeta> callback,
-            int id, boolean tv, double vote) {
+    private static void matched(
+            MainActivity a, Callback<EnrichedMeta> callback, int id, boolean tv, double vote) {
         if (callback instanceof DetailCallback) {
             a.ui.post(() -> ((DetailCallback) callback).rating.matched(id, tv, vote));
         }
@@ -669,9 +670,12 @@ final class TmdbService {
         return getJson(a, path, 86400_000L);
     }
 
-    private static String multiPath(String lang, String title) throws java.io.UnsupportedEncodingException {
-        return "/search/multi?language=" + URLEncoder.encode(lang, "UTF-8")
-                + "&include_adult=false&query=" + URLEncoder.encode(title, "UTF-8");
+    private static String multiPath(String lang, String title)
+            throws java.io.UnsupportedEncodingException {
+        return "/search/multi?language="
+                + URLEncoder.encode(lang, "UTF-8")
+                + "&include_adult=false&query="
+                + URLEncoder.encode(title, "UTF-8");
     }
 
     static JSONObject searchMultiSync(MainActivity a, String query) {
@@ -1198,18 +1202,22 @@ final class TmdbService {
             if (!tv && !"movie".equals(type)) continue;
             if (!query.preferredType.isEmpty() && !query.preferredType.equals(type)) continue;
             if (!want.equals(compactTitleKey(item.optString(tv ? "name" : "title")))
-                    && !want.equals(compactTitleKey(item.optString(tv ? "original_name" : "original_title"))))
+                    && !want.equals(
+                            compactTitleKey(
+                                    item.optString(tv ? "original_name" : "original_title"))))
                 continue;
-            String year = MobileClearLogoAudit.extractFourDigitYear(
-                    item.optString(tv ? "first_air_date" : "release_date"));
+            String year =
+                    MobileClearLogoAudit.extractFourDigitYear(
+                            item.optString(tv ? "first_air_date" : "release_date"));
             if (!query.year.isEmpty() && !query.year.equals(year)) {
                 if (year.isEmpty()) return null;
                 // Season 2+ may be dated by the season instead of the series premiere.
-                if (!tv || query.season <= 1 || year.compareTo(query.year) > 0)
-                    continue;
+                if (!tv || query.season <= 1 || year.compareTo(query.year) > 0) continue;
             }
-            if (hit != null && (hit.optInt("id") != item.optInt("id")
-                    || !type.equals(hit.optString("media_type", forcedMediaType)))) return null;
+            if (hit != null
+                    && (hit.optInt("id") != item.optInt("id")
+                            || !type.equals(hit.optString("media_type", forcedMediaType))))
+                return null;
             hit = item;
         }
         return hit;
@@ -1354,8 +1362,14 @@ final class TmdbService {
                             }
                             EnrichedMeta meta =
                                     fetchEnrichedMetaSync(
-                                            a, explicitTmdbId, boundIsTv, targetSeason, lang, null,
-                                            profile, callback);
+                                            a,
+                                            explicitTmdbId,
+                                            boundIsTv,
+                                            targetSeason,
+                                            lang,
+                                            null,
+                                            profile,
+                                            callback);
                             postStrictDetail(a, ticket, scope, callback, meta);
                         } catch (Exception e) {
                             postStrictDetail(a, ticket, scope, callback, null);
@@ -1379,18 +1393,23 @@ final class TmdbService {
     }
 
     // Only explicitly typed provider fields are IDs. A CMS vod_id is site-local.
-    static JSONObject ratingBinding(Cms.Video target, Cms.Video listing, boolean sameSite,
-            JSONObject manual) {
+    static JSONObject ratingBinding(
+            Cms.Video target, Cms.Video listing, boolean sameSite, JSONObject manual) {
         if (manual != null || target == null) return manual;
         Cms.Video source = target;
-        if (parsePositiveInt(target.tmdbMovieId) == 0 && parsePositiveInt(target.tmdbSeriesId) == 0
-                && sameSite && listing != null && listing.id != null && listing.id.equals(target.id)
+        if (parsePositiveInt(target.tmdbMovieId) == 0
+                && parsePositiveInt(target.tmdbSeriesId) == 0
+                && sameSite
+                && listing != null
+                && listing.id != null
+                && listing.id.equals(target.id)
                 && !Cms.Site.isGenericPlaceholderVodId(listing.id)) source = listing;
         int movie = parsePositiveInt(source.tmdbMovieId);
         int series = parsePositiveInt(source.tmdbSeriesId);
         if ((movie > 0) == (series > 0)) return null;
         try {
-            return new JSONObject().put("provider", "tmdb")
+            return new JSONObject()
+                    .put("provider", "tmdb")
                     .put("id", movie > 0 ? movie : series)
                     .put("kind", movie > 0 ? "movie" : "tv");
         } catch (org.json.JSONException invalid) {
@@ -1513,7 +1532,11 @@ final class TmdbService {
     }
 
     private static Map<Integer, EpisodeStill> fetchSeasonEpisodesSync(
-            MainActivity a, int tmdbId, int targetSeason, String lang, MobileWebsiteMetadata profile) {
+            MainActivity a,
+            int tmdbId,
+            int targetSeason,
+            String lang,
+            MobileWebsiteMetadata profile) {
         Map<Integer, EpisodeStill> out = new HashMap<>();
         if (!isAllowedForArtwork(a) || tmdbId <= 0) return out;
         String safeLang = (lang == null || lang.trim().isEmpty()) ? "zh-CN" : lang.trim();
@@ -1521,7 +1544,8 @@ final class TmdbService {
         try {
             JSONObject seasonJson =
                     getJson(
-                            a, profile,
+                            a,
+                            profile,
                             "/tv/"
                                     + tmdbId
                                     + "/season/"
@@ -1559,7 +1583,8 @@ final class TmdbService {
                 try {
                     JSONObject twSeason =
                             getJson(
-                                    a, profile,
+                                    a,
+                                    profile,
                                     "/tv/" + tmdbId + "/season/" + usedSeason + "?language=zh-TW",
                                     86400_000L);
                     mergeBackfillEpisodes(
@@ -1571,7 +1596,8 @@ final class TmdbService {
                 try {
                     JSONObject enSeason =
                             getJson(
-                                    a, profile,
+                                    a,
+                                    profile,
                                     "/tv/" + tmdbId + "/season/" + usedSeason + "?language=en-US",
                                     86400_000L);
                     mergeBackfillEpisodes(
@@ -1585,12 +1611,20 @@ final class TmdbService {
     }
 
     private static EnrichedMeta fetchEnrichedMetaSync(
-            MainActivity a, int id, boolean isTv, int targetSeason, String lang, JSONObject hit,
-            MobileWebsiteMetadata profile, Callback<EnrichedMeta> callback) throws Exception {
+            MainActivity a,
+            int id,
+            boolean isTv,
+            int targetSeason,
+            String lang,
+            JSONObject hit,
+            MobileWebsiteMetadata profile,
+            Callback<EnrichedMeta> callback)
+            throws Exception {
         String safeLang = (lang == null || lang.trim().isEmpty()) ? "zh-CN" : lang.trim();
         JSONObject detail =
                 getJson(
-                        a, profile,
+                        a,
+                        profile,
                         (isTv ? "/tv/" : "/movie/")
                                 + id
                                 + "?language="
@@ -1628,7 +1662,8 @@ final class TmdbService {
             try {
                 JSONObject enDetail =
                         getJson(
-                                a, profile,
+                                a,
+                                profile,
                                 (isTv ? "/tv/" : "/movie/") + id + "?language=en-US",
                                 86400_000L);
                 if (enDetail != null) {
@@ -1734,7 +1769,8 @@ final class TmdbService {
             }
         }
         if (!"/search/multi".equals(endpoint)) {
-            JSONObject multiJson = getJson(a, profile, multiPath(safeLang, smart.title), 86400_000L);
+            JSONObject multiJson =
+                    getJson(a, profile, multiPath(safeLang, smart.title), 86400_000L);
             JSONArray multiResults = multiJson == null ? null : multiJson.optJSONArray("results");
             hit = pickSmartDetailHit(smart, multiResults, "");
             if (hit != null) return hit;
@@ -1808,24 +1844,36 @@ final class TmdbService {
                         JSONObject hit = null;
                         JSONArray candidates = null;
                         if (strict != null) {
-                            candidates = fetchStrictSearch(page -> {
-                                if (a.isFinishing() || ticket != a.generation
-                                        || (scope != null && !scope.matchesSession(a.config, a.privateMode)))
-                                    return null;
-                                return getJson(a, profile,
-                                        page == 1 ? searchPath : searchPath + "&page=" + page,
-                                        86400_000L);
-                            });
+                            candidates =
+                                    fetchStrictSearch(
+                                            page -> {
+                                                if (a.isFinishing()
+                                                        || ticket != a.generation
+                                                        || (scope != null
+                                                                && !scope.matchesSession(
+                                                                        a.config, a.privateMode)))
+                                                    return null;
+                                                return getJson(
+                                                        a,
+                                                        profile,
+                                                        page == 1
+                                                                ? searchPath
+                                                                : searchPath + "&page=" + page,
+                                                        86400_000L);
+                                            });
                             hit = pickStrictDetailHit(strict, candidates);
                         }
                         if (hit == null && smart != null) {
-                            if (a.isFinishing() || ticket != a.generation
-                                    || (scope != null && !scope.matchesSession(a.config, a.privateMode)))
+                            if (a.isFinishing()
+                                    || ticket != a.generation
+                                    || (scope != null
+                                            && !scope.matchesSession(a.config, a.privateMode)))
                                 return;
                             // A complete multi-search already contains both namespaces.
-                            hit = candidates != null && query.equals(smart.title)
-                                    ? pickSmartDetailHit(smart, candidates, "")
-                                    : searchSmartHitSync(a, smart, lang, profile);
+                            hit =
+                                    candidates != null && query.equals(smart.title)
+                                            ? pickSmartDetailHit(smart, candidates, "")
+                                            : searchSmartHitSync(a, smart, lang, profile);
                         }
                         if (hit == null && strict == null && smart == null) {
                             JSONObject searchJson = getJson(a, profile, searchPath, 86400_000L);
@@ -1876,13 +1924,14 @@ final class TmdbService {
                         }
                         matched(a, callback, id, isTv, vote(hit));
                         if (callback instanceof DetailCallback
-                                && ((DetailCallback) callback).ratingsOnly && !profile.tmdb) {
+                                && ((DetailCallback) callback).ratingsOnly
+                                && !profile.tmdb) {
                             postStrictDetail(a, ticket, scope, callback, null);
                             return;
                         }
                         final EnrichedMeta meta =
-                                fetchEnrichedMetaSync(a, id, isTv, targetSeason, lang, hit,
-                                        profile, callback);
+                                fetchEnrichedMetaSync(
+                                        a, id, isTv, targetSeason, lang, hit, profile, callback);
                         if (scope != null) {
                             postStrictDetail(a, ticket, scope, callback, meta);
                             return;
@@ -2293,8 +2342,11 @@ final class TmdbService {
     }
 
     static boolean usableJson(String path, JSONObject data, boolean cached) {
-        if (data == null || data.length() == 0 || !data.optBoolean("success", true)
-                || data.has("status_code") || data.has("error")) return false;
+        if (data == null
+                || data.length() == 0
+                || !data.optBoolean("success", true)
+                || data.has("status_code")
+                || data.has("error")) return false;
         if (path.startsWith("/search/")) {
             JSONArray results = data.optJSONArray("results");
             return results != null && (!cached || results.length() > 0);
@@ -2324,16 +2376,25 @@ final class TmdbService {
         String cacheKey = "tmdb_" + key;
         // Homepage artwork and the direct watch page may request the same
         // first page concurrently. Share bytes, never mutable JSON objects.
-        String raw = providerFlights.get(cacheKey, () ->
-                readProviderJson(a, profile, endpoint, pathAndQuery, maxAgeMs, cacheKey));
+        String raw =
+                providerFlights.get(
+                        cacheKey,
+                        () ->
+                                readProviderJson(
+                                        a, profile, endpoint, pathAndQuery, maxAgeMs, cacheKey));
         return raw != null && website(a) == profile ? new JSONObject(raw) : null;
     }
 
     private static final SingleFlight<String> providerFlights = new SingleFlight<>();
 
     private static String readProviderJson(
-            MainActivity a, MobileWebsiteMetadata profile, Endpoint endpoint,
-            String pathAndQuery, long maxAgeMs, String cacheKey) throws Exception {
+            MainActivity a,
+            MobileWebsiteMetadata profile,
+            Endpoint endpoint,
+            String pathAndQuery,
+            long maxAgeMs,
+            String cacheKey)
+            throws Exception {
         String apiKey = endpoint.key;
         String cached = readCache(a, cacheKey, maxAgeMs);
         if (cached != null) {
