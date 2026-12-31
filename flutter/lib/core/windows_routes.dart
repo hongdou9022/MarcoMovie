@@ -58,8 +58,9 @@ class WindowsEpisodes {
     int? found;
     for (var i = 0; i < episodes.length; i++) {
       final candidate = episodes[i];
-      if (candidate.name != playing.name || candidate.url != playing.url)
+      if (candidate.name != playing.name || candidate.url != playing.url) {
         continue;
+      }
       if (found != null) return null;
       found = i;
     }
@@ -186,7 +187,9 @@ class WindowsEpisodes {
           if (!e.nameIsGenerated &&
               e.name.trim().isNotEmpty &&
               e.url.trim().isNotEmpty &&
-              localId(h.id, e.name, j) == h.episode) return (i, j);
+              localId(h.id, e.name, j) == h.episode) {
+            return (i, j);
+          }
         }
         continue;
       }

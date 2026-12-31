@@ -34,6 +34,37 @@ extension _WindowsShell on _AdaptiveShellState {
     );
   }
 
+  Future<void> _tryWindowsReplacement(WindowsPlaybackFallback task, CmsSite site,
+      CmsVideo video, WatchHistoryEntry? history, String? media) async {
+    final profile = widget.storage.windowsCatalog;
+    final snapshot = profile?.body;
+    final route = ModalRoute.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notice = messenger?.showSnackBar(SnackBar(
+      content: const Text('正在查找同片可用线路…'),
+      duration: const Duration(seconds: 16),
+      action: SnackBarAction(label: '取消', onPressed: () {
+        if (_windowsFallback == task) _stopWindowsFallback();
+      }),
+    ));
+    final found = await task.find(site, video, _visibleSupportedSites,
+        history: history, media: media);
+    if (!mounted) return;
+    if (messenger?.mounted == true) notice?.close();
+    if (_windowsFallback != task) return;
+    _windowsFallback = null;
+    if (route?.isCurrent == false || _privateSessionUnlocked ||
+        widget.storage.windowsLibrary != task.library || profile?.body != snapshot) {
+      return;
+    }
+    if (found == null) {
+      _showAppleNotice('未找到可安全切换的线路', '原线路需要 Android 组件，其他可用线路未能确认同片同集。已保留原记录，请手动搜索或选集。');
+      return;
+    }
+    _openVideoDetail(found.site, found.video, replacement: found.bookmark,
+        reviewOnly: found.bookmark == null);
+  }
+
   Future<void> _refreshWindowsAccount({bool recordsOnly = false}) async {
     final previous = widget.storage.windowsCatalog;
     if (previous == null) return;

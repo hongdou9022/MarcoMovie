@@ -58,6 +58,7 @@ import '../core/cloudtv_windows.dart';
 import '../core/windows_live.dart';
 import '../core/windows_routes.dart' show WindowsSearchScope, WindowsEpisodes;
 import '../core/windows_search_session.dart';
+import '../core/windows_playback_fallback.dart';
 import 'windows/windows_search_stats.dart';
 import 'windows/windows_drive_browser.dart';
 import 'windows/windows_title_suggestions.dart';
@@ -834,7 +835,13 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   int _tabIndex = 0;
   String _windowsPageValue = 'home';
   String get _windowsPage => _windowsPageValue;
+  WindowsPlaybackFallback? _windowsFallback;
+  void _stopWindowsFallback() {
+    _windowsFallback?.cancel();
+    _windowsFallback = null;
+  }
   set _windowsPage(String page) {
+    if (_windowsPageValue != page) _stopWindowsFallback();
     if (Platform.isWindows && _windowsPageValue == 'search' && page != 'search') {
       _searchEpoch++;
       _stopWindowsSearch();
@@ -2748,7 +2755,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       }
     }
     if (matched != null) {
-      if (!matched.supported) {
+      if (!matched.supported && !(Platform.isWindows && matched.isAndroidNativeRuntimeLimited &&
+          widget.storage.windowsLibrary?.owns(matched.key) == true)) {
         _showAppleNotice(matched.name, matched.unsupportedReason);
         return;
       }
@@ -2787,6 +2795,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _openVideoDetail(
         matched,
         video,
+        windowsHistory: history,
         windowsMedia: windowsMedia ?? (history == null ? null : widget.storage.windowsLibrary?.cardMedia(history)),
         sourceContext: sourceContext,
         sourceRadius: sourceRadius,
@@ -3107,6 +3116,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   }
   @override
   void dispose() {
+    _stopWindowsFallback();
     IosLiquidGlassBridge.available.removeListener(
       _onRootChromeDependencyChanged,
     );
@@ -4192,6 +4202,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     final desktop = Platform.isWindows && isWindowsDesktopUi &&
         WindowsAppearanceScope.maybeOf(context) != null;
     if (desktop && _isClosingWindow) return;
+    _stopWindowsFallback();
     final epoch = ++_searchEpoch;
     final storage = widget.storage;
     final profile = storage.windowsCatalog;
@@ -4614,6 +4625,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     CmsVideo video, {
     String? windowsMedia,
     bool reviewOnly = false,
+    WatchHistoryEntry? windowsHistory,
+    WatchHistoryEntry? replacement,
     BuildContext? sourceContext,
     double sourceRadius = 14.0,
     String? sourceCardId,
@@ -4623,7 +4636,17 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     Color? ambientColor,
     List<WorkSourceRef> initialSources = const [],
   }) {
+    _stopWindowsFallback();
     if (!CuratedDiscoveryService.isCuratedSite(site) && !site.supported) {
+      final library = widget.storage.windowsLibrary;
+      if (Platform.isWindows && !_privateSessionUnlocked && library != null && !reviewOnly) {
+        final task = WindowsPlaybackFallback(library, widget.client);
+        if (task.accepts(site, video)) {
+          _windowsFallback = task;
+          unawaited(_tryWindowsReplacement(task, site, video, windowsHistory, windowsMedia));
+          return;
+        }
+      }
       _showAppleNotice(site.name, site.unsupportedReason);
       return;
     }
@@ -4709,6 +4732,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         : null;
     Widget detailBuilder(BuildContext _) => DetailScreen(
           windowsMedia: windowsMedia,
+          windowsReplacement: replacement,
           site: site,
           initialVideo: cached != null && cached.id == video.id &&
               WindowsEpisodes.sameVideo(video, cached) ? cached : video,

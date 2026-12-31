@@ -71,6 +71,7 @@ part 'windows_detail.dart';
 class DetailScreen extends StatefulWidget {
   final bool playOnOpen;
   final String? windowsMedia;
+  final WatchHistoryEntry? windowsReplacement;
   final VoidCallback? onCloseDetail;
   final ImageProvider? initialPoster;
   final CmsSite site;
@@ -116,6 +117,7 @@ class DetailScreen extends StatefulWidget {
     this.initialSources = const [],
     this.playOnOpen = false,
     this.windowsMedia,
+    this.windowsReplacement,
     this.onCloseDetail,
     this.initialPoster,
     this.debugPlayerBuilder,
@@ -2712,6 +2714,11 @@ class _DetailScreenState extends State<DetailScreen> {
           return bookmark;
         }
       }
+    }
+    final replacement = widget.windowsReplacement;
+    if (replacement != null && library?.owns(_activeSite.key) == true &&
+        replacement.site == _activeSite.key && replacement.id == video.id) {
+      return replacement;
     }
     return widget.storage.windowsLibrary?.boundResume(_activeSite.key, video.id);
   }

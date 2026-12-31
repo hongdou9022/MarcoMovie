@@ -530,8 +530,9 @@ class WindowsLibrary extends ChangeNotifier {
     for (final edit in pending.values.toList()) {
       if (edit['kind'] != 'play' ||
           flight?['target'] == edit['target'] ||
-          !const {null, '网站记录已更新', 'conflict'}.contains(edit['conflict']))
+          !const {null, '网站记录已更新', 'conflict'}.contains(edit['conflict'])) {
         continue;
+      }
       final row = edit['row'] as Json;
       final h = WatchHistoryEntry.fromJson(row);
       if (!owns(h.site) || h.key != edit['key']) continue;
@@ -540,16 +541,18 @@ class WindowsLibrary extends ChangeNotifier {
           source['sourceId'] != edit['source'] ||
           source['mediaId'] != edit['media'] ||
           schema == 2 &&
-              edit['sourceRevision'] != _rev('source', source['sourceId']))
+              edit['sourceRevision'] != _rev('source', source['sourceId'])) {
         continue;
+      }
       final media = source['mediaId'] as String;
       final old = rows['history:$media']?['value'] as Json?;
       if (old == null ||
           old['hidden'] == true ||
           old['lineId'] != source['lineId'] ||
           old['editionId'] != source['editionId'] ||
-          old['sourceId'] != null && old['sourceId'] != source['sourceId'])
+          old['sourceId'] != null && old['sourceId'] != source['sourceId']) {
         continue;
+      }
       try {
         final id = _wireEpisode(
             source, h, windowsEpisode(h), media, source['editionId']);
@@ -575,7 +578,9 @@ class WindowsLibrary extends ChangeNotifier {
               remote['sourceId'] != source['sourceId'] ||
           h.duration > 0 && remote['durationMs'] != h.duration ||
           _promote(row, old, remote, source, _rev('history', media),
-              _rev('progress', remote['progressId']))) continue;
+              _rev('progress', remote['progressId']))) {
+        continue;
+      }
       final card = _card(h.key, media);
       final sample = samples[card];
       if (sample != null &&
