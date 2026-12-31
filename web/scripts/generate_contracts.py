@@ -204,6 +204,21 @@ login['description']=('Same-origin Web login omits clientKind and returns HttpOn
     'Only vip may supply clientKind and installationId to obtain device tokens.')
 schemas['Login']['dependentRequired']={'clientKind':['installationId']}
 login['responses']['403']={'description':'vip_required for a non-member device login, device_unavailable or csrf.'}
+schemas['WebAccountSwitch']=dict(oneOf=[obj(dict(id=STR)),obj(dict(username=dict(STR,maxLength=80),password=PWORD))])
+schemas['WebAccountSession']=obj(dict(csrf=STR,expiresIn=dict(type='integer'),
+    user=dict(type='object',required=['id','username','role'],properties=dict(id=STR,username=STR,role=enum(['admin','vip'])))))
+route('/api/v2/auth/switch','post','web','WebAccountSwitch','WebAccountSession')
+switch=paths['/api/v2/auth/switch']['post']
+switch['security']=[dict(webCookie=[],refreshCookie=[])]
+switch['parameters']=[dict(name='X-CSRF-Token',required=True,schema=STR,**{'in':'header'}),
+    dict(name='X-CloudTV-Account',required=False,schema=STR,description='Expected current account ID.',**{'in':'header'})]
+switch['description']=('Same-origin browser only. Use the ID of a recent account with a valid HttpOnly selector or supply its credentials. '
+    'Replaces both active cookies and the CSRF token. Keeps at most four other browser sessions with their original expiry. '
+    'Signing out clears the recent sessions. Device tokens cannot be used here.')
+switch['responses'].update({'400':{'description':'Same account or invalid request.'},
+    '401':{'description':'No active web session.'},'403':{'description':'Invalid credentials, device session or CSRF check failed.'},
+    '409':{'description':'login_required for an unavailable recent session or account_changed for a stale tab.'},
+    '429':{'description':'Too many attempts.'}})
 refresh=paths['/api/v2/auth/refresh']['post']
 refresh['security']=[{'refreshCookie':[]},{}]
 refresh['requestBody']=dict(required=False,content={'application/json':dict(schema=obj(dict(refreshToken=dict(STR,writeOnly=True))))})

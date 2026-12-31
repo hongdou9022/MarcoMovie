@@ -1,5 +1,12 @@
 # Web 服务端接口与客户端接入
 
+## CT-141、142　网页账号切换与直播分流
+
+- 网页用当前会话和刷新 Cookie、同源请求及 `X-CSRF-Token` 调用 `POST /api/v2/auth/switch`。首次切换提交 `username`、`password`，切回近期账号只提交其 `id`。后者还需匹配当前浏览器的 HttpOnly 选择凭据。接口拒绝设备登录。
+- 成功后浏览器更新两枚会话 Cookie，响应含 `user`、`csrf`、`expiresIn`。保留最近四个其他账号的有效网页会话，切回不顺延其原始到期时间。退出时清除切换记录。账号被停用、改密或会话过期后不能直接切回。
+- 网页在会话请求和续期时可用 `X-CloudTV-Account` 标记预期的当前账号。收到 409 `account_changed` 时清空旧页面状态，收到 409 `login_required` 时要求重新输入目标账号的密码。切换不影响本账号的设备和个人网盘。
+- 目录沿用原分类。托管和自定义点播列表排除 `live: true`，直播页集中显示这些记录。按分类跟随仍包含同一来源下的点播与直播。采集分别读取 `sites`、`lives`，各自缺失时才回退到 `video` 内的同名字段，显式空数组有效。
+
 ## CT-28～36　订阅备用标识与升级索引（2026-12-24）
 
 网站订阅中每个保留的点播项可有 `ctAlternates` 字符串数组。只含该目录中相同播放配置的其他线路编号，形如 `ct_a`。禁止重复、引用自身、与直播或其他站点冲突。字段只用于读取当前账号已有记录，不能作为播放、网盘或设备授权。客户端在本机按该账号过去收到的播放参数再验证。服务器原文和本地筛选结果分开，缓存摘要不上传。旧版订阅和客户端可忽略该字段，不改变设置或观影事件协议。
@@ -141,6 +148,7 @@ Android 更新索引独立于账号服务。schema 2 含 platform、channel、ve
 | GET /api/v2/bootstrap/status | 是否初始化，initialized |
 | POST /api/v2/bootstrap | 部署引导管理员，部署密钥 Bearer，username、password；201 或 409 |
 | POST /api/v2/auth/login | 登录，见上文 |
+| POST /api/v2/auth/switch | 网页切换账号，见 CT-141 |
 | POST /api/v2/auth/refresh | 轮换令牌 |
 | POST /api/v2/auth/logout | 撤销会话族，返回 ok |
 | GET /api/v2/me | id、username、role、kind、deviceId、modeRevision |

@@ -1576,6 +1576,87 @@
         "x-authorization": "session"
       }
     },
+    "/api/v2/auth/switch": {
+      "post": {
+        "operationId": "post_api_v2_auth_switch",
+        "security": [
+          {
+            "webCookie": [],
+            "refreshCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "header"
+          },
+          {
+            "name": "X-CloudTV-Account",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Expected current account ID.",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAccountSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "CloudTV error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Same account or invalid request."
+          },
+          "401": {
+            "description": "No active web session."
+          },
+          "403": {
+            "description": "Invalid credentials, device session or CSRF check failed."
+          },
+          "409": {
+            "description": "login_required for an unavailable recent session or account_changed for a stale tab."
+          },
+          "429": {
+            "description": "Too many attempts."
+          }
+        },
+        "x-authorization": "web",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebAccountSwitch"
+              }
+            }
+          }
+        },
+        "description": "Same-origin browser only. Use the ID of a recent account with a valid HttpOnly selector or supply its credentials. Replaces both active cookies and the CSRF token. Keeps at most four other browser sessions with their original expiry. Signing out clears the recent sessions. Device tokens cannot be used here."
+      }
+    },
     "/api/v2/admin/users": {
       "get": {
         "operationId": "get_api_v2_admin_users",
@@ -6966,6 +7047,87 @@
         },
         "required": [
           "changed"
+        ],
+        "additionalProperties": false
+      },
+      "WebAccountSwitch": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "password": {
+                "type": "string",
+                "format": "password",
+                "maxLength": 256,
+                "writeOnly": true
+              }
+            },
+            "required": [
+              "username",
+              "password"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "WebAccountSession": {
+        "type": "object",
+        "properties": {
+          "csrf": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "user": {
+            "type": "object",
+            "required": [
+              "id",
+              "username",
+              "role"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "username": {
+                "type": "string",
+                "minLength": 1
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "vip"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "csrf",
+          "expiresIn",
+          "user"
         ],
         "additionalProperties": false
       },
