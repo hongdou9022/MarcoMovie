@@ -69,23 +69,44 @@ public final class MainActivity extends Activity {
             if (updates.current(promptedRelease)) return;
             updatePrompt.dismiss();
         }
-        if (!foreground || !layoutReady || isFinishing() || isDestroyed() || !hasWindowFocus()
-                || updateScreen != null || current == null || !current.home || current.player
-                || player != null || miniMode || inlinePlayer != null || MobileFloatingMiniPlayer.isActive(this)
-                || playbackLoading != null || MobileRootShell.activeTab == MobileRootShell.TAB_LIVE
-                || privateMode || externalActivityPending || appDialog != null || AppDialog.hasActiveDialog(this)
-                || MobileBottomSheet.hasActiveDialog(this) || RemoteNoticeManager.isAnyDialogShowing()) return;
+        if (!foreground
+                || !layoutReady
+                || isFinishing()
+                || isDestroyed()
+                || !hasWindowFocus()
+                || updateScreen != null
+                || current == null
+                || !current.home
+                || current.player
+                || player != null
+                || miniMode
+                || inlinePlayer != null
+                || MobileFloatingMiniPlayer.isActive(this)
+                || playbackLoading != null
+                || MobileRootShell.activeTab == MobileRootShell.TAB_LIVE
+                || privateMode
+                || externalActivityPending
+                || appDialog != null
+                || AppDialog.hasActiveDialog(this)
+                || MobileBottomSheet.hasActiveDialog(this)
+                || RemoteNoticeManager.isAnyDialogShowing()) return;
         final UpdateManager.Release offer = updates.offer();
-        if (offer == null || !UpdateManager.get(this).consumeNotice() || !updates.current(offer)) return;
+        if (offer == null || !UpdateManager.get(this).consumeNotice() || !updates.current(offer))
+            return;
         promptedRelease = offer;
-        updatePrompt = MobileBottomSheet.showPicker(this, "发现新版 CloudTV " + offer.version,
-                offer.notes.isEmpty() ? "可在软件更新页查看详情" : offer.notes,
-                new String[]{"查看更新", "稍后提醒", "跳过此版本"}, -1, choice -> {
-                    if (!updates.current(offer) || isFinishing() || isDestroyed()) return;
-                    if (choice == 2) updates.skip(offer);
-                    else if (choice == 1) updates.later(offer);
-                    else open(new Screen(() -> new UpdateScreen(this).show()), true);
-                });
+        updatePrompt =
+                MobileBottomSheet.showPicker(
+                        this,
+                        "发现新版 CloudTV " + offer.version,
+                        offer.notes.isEmpty() ? "可在软件更新页查看详情" : offer.notes,
+                        new String[] {"查看更新", "稍后提醒", "跳过此版本"},
+                        -1,
+                        choice -> {
+                            if (!updates.current(offer) || isFinishing() || isDestroyed()) return;
+                            if (choice == 2) updates.skip(offer);
+                            else if (choice == 1) updates.later(offer);
+                            else open(new Screen(() -> new UpdateScreen(this).show()), true);
+                        });
     }
 
     final Runnable automaticUpdate =

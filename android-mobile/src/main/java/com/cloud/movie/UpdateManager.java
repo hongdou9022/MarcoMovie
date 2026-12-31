@@ -26,8 +26,17 @@ final class UpdateManager {
             serial = issued = expires = 0;
         }
 
-        Release(JSONObject item, String channel, String abi, String[] routes, String repository,
-                long serial, long issued, long expires, String digest) throws Exception {
+        Release(
+                JSONObject item,
+                String channel,
+                String abi,
+                String[] routes,
+                String repository,
+                long serial,
+                long issued,
+                long expires,
+                String digest)
+                throws Exception {
             super(item, abi, routes);
             requested = channel;
             this.repository = repository;
@@ -37,8 +46,13 @@ final class UpdateManager {
             this.digest = digest;
         }
 
-        boolean signed() { return serial != 0; }
-        boolean timely(long now) { return !signed() || (issued <= now + 300000 && expires > now); }
+        boolean signed() {
+            return serial != 0;
+        }
+
+        boolean timely(long now) {
+            return !signed() || (issued <= now + 300000 && expires > now);
+        }
     }
 
     static String runningAbi() {
@@ -51,10 +65,16 @@ final class UpdateManager {
 
     interface Website {
         String owner();
+
         long generation();
+
         boolean active();
+
         Decision check(int build, String abi, int sdk, String channel) throws Exception;
-        void transfer(Release release, String address, File part, Progress progress) throws Exception;
+
+        void transfer(Release release, String address, File part, Progress progress)
+                throws Exception;
+
         void cancel();
     }
 
@@ -126,20 +146,30 @@ final class UpdateManager {
         connectedCheck = next != null && next.active();
         checkState = CHECK_IDLE;
         message = "尚未检查更新";
-        prefs.edit().remove("metadata").remove("partial_sha").remove("download_sha")
-                .remove("pending_code").remove("last_attempt").apply();
-        worker.execute(() -> {
-            apk().delete();
-            new File(folder(), "release.part").delete();
-            new File(folder(), "website.part").delete();
-            if (next == website && connectedCheck) automatic();
-        });
+        prefs.edit()
+                .remove("metadata")
+                .remove("partial_sha")
+                .remove("download_sha")
+                .remove("pending_code")
+                .remove("last_attempt")
+                .apply();
+        worker.execute(
+                () -> {
+                    apk().delete();
+                    new File(folder(), "release.part").delete();
+                    new File(folder(), "website.part").delete();
+                    if (next == website && connectedCheck) automatic();
+                });
         changed();
     }
 
     boolean current(Release r) {
-        return r != null && r == available && website == r.site && r.requested.equals(channel())
-                && (r.site == null || r.site.active()) && r.timely(System.currentTimeMillis());
+        return r != null
+                && r == available
+                && website == r.site
+                && r.requested.equals(channel())
+                && (r.site == null || r.site.active())
+                && r.timely(System.currentTimeMillis());
     }
 
     Release offer() {
@@ -148,8 +178,12 @@ final class UpdateManager {
     }
 
     private static String noticeKey(Release r) {
-        return "skip/" + (r.site == null ? "legacy" : r.site.owner()) + "/"
-                + r.repository.toLowerCase(Locale.ROOT) + "/" + (r.preview ? "preview" : "stable");
+        return "skip/"
+                + (r.site == null ? "legacy" : r.site.owner())
+                + "/"
+                + r.repository.toLowerCase(Locale.ROOT)
+                + "/"
+                + (r.preview ? "preview" : "stable");
     }
 
     void skip(Release r) {
@@ -159,8 +193,10 @@ final class UpdateManager {
     synchronized void later(Release r) {
         if (current(r)) {
             String key = noticeKey(r);
-            prefs.edit().putInt(key + "/later_code", r.code)
-                    .putLong(key + "/later", System.currentTimeMillis()).apply();
+            prefs.edit()
+                    .putInt(key + "/later_code", r.code)
+                    .putLong(key + "/later", System.currentTimeMillis())
+                    .apply();
             noticedCode = 0;
         }
     }
@@ -465,7 +501,9 @@ final class UpdateManager {
         if (!current(r) || busy) return false;
         String key = noticeKey(r);
         long elapsed = System.currentTimeMillis() - prefs.getLong(key + "/later", 0);
-        if ((prefs.getInt(key + "/later_code", -1) == r.code && elapsed >= 0 && elapsed < 6 * 60 * 60 * 1000L)
+        if ((prefs.getInt(key + "/later_code", -1) == r.code
+                        && elapsed >= 0
+                        && elapsed < 6 * 60 * 60 * 1000L)
                 || prefs.getInt(key, -1) == r.code
                 || r.code <= packageEnv.installedCode(context)
                 || noticedCode == r.code
@@ -515,8 +553,10 @@ final class UpdateManager {
         if (available != null) {
             return elapsed < 0L || elapsed >= OFFER_RECHECK_COOLDOWN_MS;
         }
-        if ((checkState == CHECK_UP_TO_DATE || checkState == CHECK_INCOMPATIBLE
-                        || checkState == CHECK_DISABLED || checkState == CHECK_EMPTY)
+        if ((checkState == CHECK_UP_TO_DATE
+                        || checkState == CHECK_INCOMPATIBLE
+                        || checkState == CHECK_DISABLED
+                        || checkState == CHECK_EMPTY)
                 && elapsed >= 0L
                 && elapsed < OPEN_RECHECK_COOLDOWN_MS) {
             return false;
@@ -557,7 +597,8 @@ final class UpdateManager {
                         int installed = packageEnv.installedCode(context);
                         if (installed <= 0 || installed == Integer.MAX_VALUE)
                             throw new IOException("installed version");
-                        Decision decision = site == null ? null : checkSite(site, installed, channel);
+                        Decision decision =
+                                site == null ? null : checkSite(site, installed, channel);
                         JSONObject data = null;
                         Release r;
                         if (site == null || decision.state == SITE_NOT_FOUND) {
@@ -593,9 +634,12 @@ final class UpdateManager {
                                 available = r;
                                 recordCheckOutcome(CHECK_UPDATE_AVAILABLE, startRouteGen);
                                 message = "发现新版 " + r.version;
-                                if (site == null) prefs.edit().putString("metadata", data.toString()).apply();
+                                if (site == null)
+                                    prefs.edit().putString("metadata", data.toString()).apply();
                             }
-                            if (allowAutoDownload && "download".equals(mode()) && !ready()
+                            if (allowAutoDownload
+                                    && "download".equals(mode())
+                                    && !ready()
                                     && prefs.getInt(noticeKey(r), -1) != r.code) {
                                 checking = false;
                                 changed();
@@ -626,7 +670,9 @@ final class UpdateManager {
                         if (site == null) AppLog.w("UpdateManager", "Check failed", e);
                     } finally {
                         synchronized (UpdateManager.this) {
-                            if (site != null && checking && website == site
+                            if (site != null
+                                    && checking
+                                    && website == site
                                     && (checkState == CHECK_FAILED || cancel)) clearOffer();
                             if (site != website) {
                                 checkState = CHECK_IDLE;
@@ -648,11 +694,16 @@ final class UpdateManager {
 
     private static String stateMessage(int state) {
         switch (state) {
-            case CHECK_DISABLED: return "网站管理员已关闭客户端更新";
-            case CHECK_EMPTY: return "网站暂未发布此渠道的手机版更新";
-            case CHECK_INCOMPATIBLE: return "新版与当前设备架构或系统不兼容";
-            case CHECK_UP_TO_DATE: return "当前已是最新版本";
-            default: return "网站更新服务暂不可用，请稍后重试";
+            case CHECK_DISABLED:
+                return "网站管理员已关闭客户端更新";
+            case CHECK_EMPTY:
+                return "网站暂未发布此渠道的手机版更新";
+            case CHECK_INCOMPATIBLE:
+                return "新版与当前设备架构或系统不兼容";
+            case CHECK_UP_TO_DATE:
+                return "当前已是最新版本";
+            default:
+                return "网站更新服务暂不可用，请稍后重试";
         }
     }
 
@@ -665,14 +716,20 @@ final class UpdateManager {
         if (d == null) throw new IOException("missing update decision");
         if (d.state == CHECK_UPDATE_AVAILABLE) {
             Release r = d.release;
-            if (r == null || !r.signed() || !r.requested.equals(channel)
-                    || !r.timely(System.currentTimeMillis()) || !r.abi.equals(runningAbi())
-                    || !supportsAbi(r) || !UpdatePolicy.newer(r.code, installed)
+            if (r == null
+                    || !r.signed()
+                    || !r.requested.equals(channel)
+                    || !r.timely(System.currentTimeMillis())
+                    || !r.abi.equals(runningAbi())
+                    || !supportsAbi(r)
+                    || !UpdatePolicy.newer(r.code, installed)
                     || r.minSdk > packageEnv.sdkInt()) throw new IOException("incompatible update");
             // An equal serial can be rechecked but cannot change bytes.
             String key = "index/" + site.owner() + "/" + r.repository.toLowerCase(Locale.ROOT);
             long serial = prefs.getLong(key, 0);
-            if (r.serial < serial || (r.serial == serial && !r.digest.equals(prefs.getString(key + "/digest", ""))))
+            if (r.serial < serial
+                    || (r.serial == serial
+                            && !r.digest.equals(prefs.getString(key + "/digest", ""))))
                 throw new IOException("stale update");
             if (r.serial > serial)
                 prefs.edit().putLong(key, r.serial).putString(key + "/digest", r.digest).apply();
@@ -688,8 +745,11 @@ final class UpdateManager {
             if (!current(r)) throw new IOException("update changed");
             Decision d = checkSite(r.site, packageEnv.installedCode(context), r.requested);
             Release selected = d.release;
-            if (r.signed() ? (selected == null || !r.digest.equals(selected.digest)
-                    || !r.sha.equals(selected.sha) || !Arrays.equals(r.downloads, selected.downloads))
+            if (r.signed()
+                    ? (selected == null
+                            || !r.digest.equals(selected.digest)
+                            || !r.sha.equals(selected.sha)
+                            || !Arrays.equals(r.downloads, selected.downloads))
                     : d.state != SITE_NOT_FOUND) throw new IOException("update changed");
         } catch (Exception changed) {
             synchronized (this) {
@@ -715,21 +775,28 @@ final class UpdateManager {
             message = "正在下载 " + r.version;
             changed();
             try {
-                r.site.transfer(r, address, part, count -> {
-                    requireActive(r.site);
-                    if (!current(r) || count > r.size) throw new IOException("update changed");
-                    int value = (int) (100L * count / r.size);
-                    if (value != percent) {
-                        percent = value;
-                        changed();
-                    }
-                });
+                r.site.transfer(
+                        r,
+                        address,
+                        part,
+                        count -> {
+                            requireActive(r.site);
+                            if (!current(r) || count > r.size)
+                                throw new IOException("update changed");
+                            int value = (int) (100L * count / r.size);
+                            if (value != percent) {
+                                percent = value;
+                                changed();
+                            }
+                        });
                 requireActive(r.site);
-                if (part.length() != r.size || !r.sha.equals(sha(part))) throw new IOException("digest");
+                if (part.length() != r.size || !r.sha.equals(sha(part)))
+                    throw new IOException("digest");
                 apkVerifier.verify(context, part, r);
                 synchronized (this) {
                     requireActive(r.site);
-                    if (!current(r) || !part.renameTo(apk())) throw new IOException("update changed");
+                    if (!current(r) || !part.renameTo(apk()))
+                        throw new IOException("update changed");
                     prefs.edit().putString("download_sha", r.sha).apply();
                     message = "新版已下载并校验，选择“安装已下载版本”继续";
                 }

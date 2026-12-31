@@ -662,12 +662,16 @@ final class CloudTvSession {
             String header,
             String value)
             throws Exception {
-        boolean update = "GET".equals(method) && body == null
-                && path.matches("/api/v2/me/updates[?]build=[1-9][0-9]{0,9}"
-                        + "&abi=(arm64-v8a|armeabi-v7a)&os=[1-9][0-9]{0,2}&channel=(stable|preview)");
+        boolean update =
+                "GET".equals(method)
+                        && body == null
+                        && path.matches(
+                                "/api/v2/me/updates[?]build=[1-9][0-9]{0,9}"
+                                        + "&abi=(arm64-v8a|armeabi-v7a)&os=[1-9][0-9]{0,2}&channel=(stable|preview)");
         if (!path.startsWith("/api/v2/")
                 || path.contains("..")
-                || (!update && path.indexOf('?') >= 0
+                || (!update
+                        && path.indexOf('?') >= 0
                         && !path.matches(
                                 "/api/v2/me/library/snapshot[?]limit=100(&page=[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)?"))
                 || path.indexOf('#') >= 0) throw new IOException("无效 API");
@@ -717,7 +721,8 @@ final class CloudTvSession {
                 byte[] b = new byte[8192];
                 int n;
                 while ((n = in.read(b)) != -1) {
-                    if (out.size() + n > (update ? 68 * 1024 : 4 * 1024 * 1024)) throw new IOException("CloudTV 响应超出限制");
+                    if (out.size() + n > (update ? 68 * 1024 : 4 * 1024 * 1024))
+                        throw new IOException("CloudTV 响应超出限制");
                     out.write(b, 0, n);
                 }
                 return new Reply(

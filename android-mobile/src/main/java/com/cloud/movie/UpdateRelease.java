@@ -36,8 +36,10 @@ class UpdateRelease {
         sha = artifact.getString("sha256");
         url = artifact.getString("url");
         downloads = routes.clone();
-        if (!"android-mobile".equals(item.getString("platform")) || size > UpdatePolicy.MAX_APK
-                || !url.equals(downloads[downloads.length - 1])) throw new IOException("invalid release");
+        if (!"android-mobile".equals(item.getString("platform"))
+                || size > UpdatePolicy.MAX_APK
+                || !url.equals(downloads[downloads.length - 1]))
+            throw new IOException("invalid release");
     }
 
     UpdateRelease(JSONObject data, String channel, boolean mobile, String abi) throws Exception {

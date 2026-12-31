@@ -50,25 +50,33 @@ final class CloudTvUpdateManifest {
 
     private static String repository(JSONObject data) throws Exception {
         String s = text(data, "repository");
-        require(s.matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
-                && !s.substring(0, s.indexOf('/')).contains("--") && !s.contains("-/")
-                && !s.endsWith("/.") && !s.endsWith("/..")
-                && !s.toLowerCase(Locale.ROOT).endsWith(".git"));
+        require(
+                s.matches("[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+                        && !s.substring(0, s.indexOf('/')).contains("--")
+                        && !s.contains("-/")
+                        && !s.endsWith("/.")
+                        && !s.endsWith("/..")
+                        && !s.toLowerCase(Locale.ROOT).endsWith(".git"));
         return s;
     }
 
     static boolean proxy(String value) {
-        if (value == null || value.length() > 240 || !value.startsWith("https://")
+        if (value == null
+                || value.length() > 240
+                || !value.startsWith("https://")
                 || !value.endsWith("/")) return false;
         String[] parts = value.substring(8).split("/", -1);
         String host = parts[0];
-        if (host.length() > 253 || !host.contains(".") || host.equals("github.com")
+        if (host.length() > 253
+                || !host.contains(".")
+                || host.equals("github.com")
                 || host.equals("raw.githubusercontent.com")) return false;
         for (String label : host.split("\\.", -1))
             if (!label.matches("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) return false;
         String tld = host.substring(host.lastIndexOf('.') + 1);
         if (!tld.matches("[a-z]{2,63}")
-                || tld.matches("localhost|local|lan|internal|home|arpa|onion|test|invalid|example|localdomain|intranet"))
+                || tld.matches(
+                        "localhost|local|lan|internal|home|arpa|onion|test|invalid|example|localdomain|intranet"))
             return false;
         for (int i = 1; i < parts.length - 1; i++) {
             String p = parts[i];
@@ -92,11 +100,15 @@ final class CloudTvUpdateManifest {
         exact(r, "platform", "channel", "versionName", "build", "minOS", "notes", "artifacts");
         String platform = text(r, "platform"), channel = text(r, "channel");
         String version = text(r, "versionName"), notes = text(r, "notes");
-        require(platform.matches("android-mobile|android-tv|windows|ios")
-                && channel.matches("preview|stable") && version.length() <= 48
-                && version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9a-zA-Z]+(?:\\.[0-9a-zA-Z]+)*)?")
-                && (!"stable".equals(channel) || !version.contains("-"))
-                && notes.length() <= 2000 && StandardCharsets.UTF_8.newEncoder().canEncode(notes));
+        require(
+                platform.matches("android-mobile|android-tv|windows|ios")
+                        && channel.matches("preview|stable")
+                        && version.length() <= 48
+                        && version.matches(
+                                "[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9a-zA-Z]+(?:\\.[0-9a-zA-Z]+)*)?")
+                        && (!"stable".equals(channel) || !version.contains("-"))
+                        && notes.length() <= 2000
+                        && StandardCharsets.UTF_8.newEncoder().canEncode(notes));
         number(r, "build", Integer.MAX_VALUE - 1);
         number(r, "minOS", 999);
         JSONObject assets = r.getJSONObject("artifacts");
@@ -111,12 +123,17 @@ final class CloudTvUpdateManifest {
                 exact(asset, "url");
                 String testFlight = "https://testflight.apple.com/join/";
                 String store = "https://apps.apple.com/";
-                require(abi.equals("arm64") && url.length() <= 512
-                        && (url.equals(root + "tag/" + tag)
-                        || (url.startsWith(testFlight)
-                                && url.substring(testFlight.length()).matches("[A-Za-z0-9]+"))
-                        || (url.startsWith(store) && url.substring(store.length())
-                                .matches("(?:[A-Za-z]{2}/)?app/(?:[A-Za-z0-9_-]+/)?id[0-9]+"))));
+                require(
+                        abi.equals("arm64")
+                                && url.length() <= 512
+                                && (url.equals(root + "tag/" + tag)
+                                        || (url.startsWith(testFlight)
+                                                && url.substring(testFlight.length())
+                                                        .matches("[A-Za-z0-9]+"))
+                                        || (url.startsWith(store)
+                                                && url.substring(store.length())
+                                                        .matches(
+                                                                "(?:[A-Za-z]{2}/)?app/(?:[A-Za-z0-9_-]+/)?id[0-9]+"))));
                 continue;
             }
             exact(asset, "size", "sha256", "url");
@@ -124,8 +141,18 @@ final class CloudTvUpdateManifest {
             require(windows ? abi.equals("x64") : abi.matches("arm64-v8a|armeabi-v7a"));
             number(asset, "size", windows ? Integer.MAX_VALUE : UpdatePolicy.MAX_APK);
             require(text(asset, "sha256").matches("[0-9a-f]{64}"));
-            require(url.equals(root + "download/" + tag + "/MarcoMovie-" + version + "-"
-                    + platform + "-" + abi + (windows ? ".zip" : ".apk")));
+            require(
+                    url.equals(
+                            root
+                                    + "download/"
+                                    + tag
+                                    + "/MarcoMovie-"
+                                    + version
+                                    + "-"
+                                    + platform
+                                    + "-"
+                                    + abi
+                                    + (windows ? ".zip" : ".apk")));
         }
     }
 
@@ -135,21 +162,31 @@ final class CloudTvUpdateManifest {
         boolean sameName = a.getString("versionName").equals(b.getString("versionName"));
         if (!sameCode && !sameName) return;
         JSONObject x = a.getJSONObject("artifacts"), y = b.getJSONObject("artifacts");
-        require(sameCode && sameName && a.getInt("minOS") == b.getInt("minOS") && x.length() == y.length());
+        require(
+                sameCode
+                        && sameName
+                        && a.getInt("minOS") == b.getInt("minOS")
+                        && x.length() == y.length());
         for (Iterator<String> it = x.keys(); it.hasNext(); ) {
             String abi = it.next();
             JSONObject p = x.getJSONObject(abi), q = y.getJSONObject(abi);
-            require(p.getString("url").equals(q.getString("url")) && p.optLong("size") == q.optLong("size")
-                    && p.optString("sha256").equals(q.optString("sha256")));
+            require(
+                    p.getString("url").equals(q.getString("url"))
+                            && p.optLong("size") == q.optLong("size")
+                            && p.optString("sha256").equals(q.optString("sha256")));
         }
     }
 
-    static UpdateManager.Release verify(JSONObject response, String requested, int build,
-            String abi, int sdk, long now) throws Exception {
+    static UpdateManager.Release verify(
+            JSONObject response, String requested, int build, String abi, int sdk, long now)
+            throws Exception {
         exact(response, "state", "repository", "channel", "proxies", "manifest");
         String repository = repository(response), selected = text(response, "channel");
-        require("available".equals(text(response, "state")) && requested.matches("stable|preview")
-                && ("stable".equals(selected) || ("preview".equals(requested) && "preview".equals(selected))));
+        require(
+                "available".equals(text(response, "state"))
+                        && requested.matches("stable|preview")
+                        && ("stable".equals(selected)
+                                || ("preview".equals(requested) && "preview".equals(selected))));
         JSONObject envelope = response.getJSONObject("manifest");
         exact(envelope, "schema", "payload", "signature");
         require(number(envelope, "schema", 1) == 1);
@@ -158,19 +195,28 @@ final class CloudTvUpdateManifest {
         byte[] raw = decode(encoded), sig = decode(signature);
         require(sig.length == 384);
         Signature verifier = Signature.getInstance("SHA256withRSA");
-        verifier.initVerify(KeyFactory.getInstance("RSA").generatePublic(
-                new X509EncodedKeySpec(decode(CloudTvUpdateKey.SPKI))));
+        verifier.initVerify(
+                KeyFactory.getInstance("RSA")
+                        .generatePublic(new X509EncodedKeySpec(decode(CloudTvUpdateKey.SPKI))));
         verifier.update(raw);
         require(verifier.verify(sig));
-        JSONObject doc = new JSONObject(StandardCharsets.UTF_8.newDecoder()
-                .decode(ByteBuffer.wrap(raw)).toString());
+        JSONObject doc =
+                new JSONObject(
+                        StandardCharsets.UTF_8
+                                .newDecoder()
+                                .decode(ByteBuffer.wrap(raw))
+                                .toString());
         exact(doc, "schema", "repository", "serial", "issuedAt", "expiresAt", "releases");
         String repo = repository(doc);
         require(repo.equalsIgnoreCase(repository) && number(doc, "schema", 1) == 1);
         long serial = number(doc, "serial", 9007199254740991L);
         long issued = number(doc, "issuedAt", 9007199254740991L);
         long expires = number(doc, "expiresAt", 9007199254740991L);
-        require(issued <= now + 300000 && expires > now && expires > issued && expires - issued <= 366L * 86400000);
+        require(
+                issued <= now + 300000
+                        && expires > now
+                        && expires > issued
+                        && expires - issued <= 366L * 86400000);
         JSONArray releases = doc.getJSONArray("releases");
         require(releases.length() <= 8);
         Set<String> seen = new HashSet<>();
@@ -181,16 +227,28 @@ final class CloudTvUpdateManifest {
             String platform = r.getString("platform"), channel = r.getString("channel");
             require(seen.add(platform + ":" + channel));
             for (int j = 0; j < i; j++) consistent(r, releases.getJSONObject(j));
-            if (!MOBILE.equals(platform) || !("stable".equals(channel) || selected.equals(channel))
-                    || r.getInt("build") <= build || r.getInt("minOS") > sdk
+            if (!MOBILE.equals(platform)
+                    || !("stable".equals(channel) || selected.equals(channel))
+                    || r.getInt("build") <= build
+                    || r.getInt("minOS") > sdk
                     || !r.getJSONObject("artifacts").has(abi)) continue;
-            if (choice == null || r.getInt("build") > choice.getInt("build")
-                    || (r.getInt("build") == choice.getInt("build") && "stable".equals(channel))) choice = r;
+            if (choice == null
+                    || r.getInt("build") > choice.getInt("build")
+                    || (r.getInt("build") == choice.getInt("build") && "stable".equals(channel)))
+                choice = r;
         }
         require(choice != null && choice.getString("channel").equals(selected));
         String url = choice.getJSONObject("artifacts").getJSONObject(abi).getString("url");
-        return new UpdateManager.Release(choice, requested, abi, routes(response.getJSONArray("proxies"), url),
-                repo, serial, issued, expires, Base64.encodeToString(
+        return new UpdateManager.Release(
+                choice,
+                requested,
+                abi,
+                routes(response.getJSONArray("proxies"), url),
+                repo,
+                serial,
+                issued,
+                expires,
+                Base64.encodeToString(
                         MessageDigest.getInstance("SHA-256").digest(raw), Base64.NO_WRAP));
     }
 }
