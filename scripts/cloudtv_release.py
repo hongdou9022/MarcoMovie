@@ -38,10 +38,11 @@ def check_previous(feed):
                     f'cannot replace an existing Android build: {path.name}')
 
 
-def prepare(platform, channel, notes, dev):
+def prepare(platform, channel, notes, dev, *, artifact_root=None):
     require(platform in PACKAGES and channel in CHANNELS, 'unknown platform or channel')
     require(not dev or channel == 'preview', 'a local test feed cannot be stable')
     directory = ROOT / platform
+    artifacts_dir = ROOT if artifact_root is None else Path(artifact_root)
     version = json.loads((directory / 'edition-versions.json').read_text('utf8'))[platform]
     name, code = version['versionName'], version['versionCode']
     require(type(code) is int and 0 < code < 0x7fffffff and isinstance(name, str)
@@ -55,9 +56,10 @@ def prepare(platform, channel, notes, dev):
     artifacts = {}
     signer = None
     for abi in ABIS:
-        result = json.loads((directory / 'build' / f'build-validation-{abi}.json').read_text('utf8'))
+        report = artifacts_dir / platform / 'build' / f'build-validation-{abi}.json'
+        result = json.loads(report.read_text('utf8'))
         filename = package_name(name, edition, abi)
-        apk = ROOT / 'dist' / filename
+        apk = artifacts_dir / 'dist' / filename
         size = apk.stat().st_size
         require(0 < size <= 128 * 1024 * 1024, 'APK size')
         digest = hashlib.sha256(apk.read_bytes()).hexdigest()

@@ -3,6 +3,18 @@ name: Build Multiplatform (Android / Windows / macOS / iOS / Apple TV / HarmonyO
 on:
   workflow_dispatch:
     inputs:
+      cloudtv_channel:
+        description: CloudTV publication (cloudtv branch and a single client only)
+        type: choice
+        default: build-only
+        options:
+          - build-only
+          - stable
+          - preview
+      cloudtv_notes:
+        description: CloudTV release notes (optional, up to 2000 UTF-16 code units)
+        type: string
+        default: ""
       target:
         description: Platform to verify (tag releases always build every platform)
         type: choice
@@ -38,8 +50,8 @@ on:
       - "v*"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.target && format('-{0}', inputs.target) || '' }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.cloudtv_channel || 'build-only' }}-${{ github.ref }}${{ inputs.target && format('-{0}', inputs.target) || '' }}
+  cancel-in-progress: ${{ inputs.cloudtv_channel != 'stable' && inputs.cloudtv_channel != 'preview' }}
 
 jobs:
   verify-and-checks:
@@ -62,6 +74,22 @@ jobs:
         with:
           channel: "stable"
           flutter-version: "3.38.9"
+      - name: Verify CloudTV update contract and publication inputs
+        env:
+          CHANNEL: ${{ inputs.cloudtv_channel }}
+          PLATFORM: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANNEL" == stable || "$CHANNEL" == preview ]]; then
+            test "$GITHUB_REF" = refs/heads/cloudtv
+            case "$PLATFORM" in
+              android-mobile|android-tv|windows|ios) ;;
+              *) echo "Select one CloudTV client to publish" >&2; exit 1 ;;
+            esac
+          fi
+          node scripts/cloudtv_update_pins.mjs
+          node --test scripts/test_cloudtv_updates.mjs
+          python scripts/test_cloudtv_stage.py
       - name: Check public content guardrails
         run: python scripts/check_public_content.py
       - name: Check README versions alignment
@@ -246,6 +274,7 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: yh-release
+          CLOUDTV_CHANNEL: ${{ inputs.cloudtv_channel }}
           ANDROID_EXPECTED_SIGNER_SHA256: 21d0a8ac58051b44eae26b2386f658f5d4744b80b2e8116947d8f8f532824d53
         run: |
           test -n "$ANDROID_STORE_PASSWORD" || { echo "Missing ANDROID_STORE_PASSWORD repository secret" >&2; exit 1; }
@@ -253,6 +282,9 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           export MARCOMOVIE_BUILD_TOOLS="$BUILD_TOOLS"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          if [[ "$CLOUDTV_CHANNEL" == stable || "$CLOUDTV_CHANNEL" == preview ]]; then
+            ANDROID_EXPECTED_SIGNER_SHA256=$(python -c 'from scripts.android_release_identity import RELEASE_SIGNER_SHA256; print(RELEASE_SIGNER_SHA256)')
+          fi
           MARCOMOVIE_SIGNING_KEY="$RUNNER_TEMP/android-signing/yh-release.jks" \
           MARCOMOVIE_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
           MARCOMOVIE_STORE_PASSWORD="$ANDROID_STORE_PASSWORD" \
@@ -292,6 +324,7 @@ jobs:
             dist/*-lite.apk
             dist/*-lite.apk.sha256
             android-tv/build/build-validation.json
+            android-tv/build/build-validation-*.json
       - name: Remove Android signing material
         if: always()
         run: rm -rf "$RUNNER_TEMP/android-signing"
@@ -330,6 +363,7 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: yh-release
+          CLOUDTV_CHANNEL: ${{ inputs.cloudtv_channel }}
           ANDROID_EXPECTED_SIGNER_SHA256: 21d0a8ac58051b44eae26b2386f658f5d4744b80b2e8116947d8f8f532824d53
         run: |
           test -n "$ANDROID_STORE_PASSWORD" || { echo "Missing ANDROID_STORE_PASSWORD repository secret" >&2; exit 1; }
@@ -337,6 +371,9 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           export MARCOMOVIE_BUILD_TOOLS="$BUILD_TOOLS"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          if [[ "$CLOUDTV_CHANNEL" == stable || "$CLOUDTV_CHANNEL" == preview ]]; then
+            ANDROID_EXPECTED_SIGNER_SHA256=$(python -c 'from scripts.android_release_identity import RELEASE_SIGNER_SHA256; print(RELEASE_SIGNER_SHA256)')
+          fi
           MARCOMOVIE_SIGNING_KEY="$RUNNER_TEMP/android-signing/yh-release.jks" \
           MARCOMOVIE_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
           MARCOMOVIE_STORE_PASSWORD="$ANDROID_STORE_PASSWORD" \
@@ -358,6 +395,7 @@ jobs:
             dist/*-mobile.apk
             dist/*-mobile.apk.sha256
             android-mobile/build/build-validation.json
+            android-mobile/build/build-validation-*.json
       - name: Remove Android signing material
         if: always()
         run: rm -rf "$RUNNER_TEMP/android-signing"
@@ -1156,6 +1194,99 @@ jobs:
           path: |
             flutter/dist/*.hap
             flutter/dist/*.sha256
+
+  publish-cloudtv:
+    name: Verify, sign and publish one CloudTV client
+    if: >-
+      always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/cloudtv' && (inputs.cloudtv_channel == 'stable' || inputs.cloudtv_channel == 'preview') &&
+      needs.verify-and-checks.result == 'success' &&
+      ((inputs.target == 'android-mobile' && needs.build-android-mobile.result == 'success') ||
+       (inputs.target == 'android-tv' && needs.build-android-tv.result == 'success') ||
+       (inputs.target == 'windows' && needs.build-windows.result == 'success') ||
+       (inputs.target == 'ios' && needs.build-ios14.result == 'success'))
+    needs: [verify-and-checks, build-android-mobile, build-android-tv, build-windows, build-ios14]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: cloudtv-release
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: cloudtv-index
+      cancel-in-progress: false
+    env:
+      CLOUDTV_TARGET: ${{ inputs.target }}
+      CLOUDTV_CHANNEL: ${{ inputs.cloudtv_channel }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cloudtv
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.3"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refuse stale source builds and select exactly one artifact
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" HEAD
+          git diff --exit-code --quiet "$GITHUB_SHA" HEAD -- . ':(exclude)updates/*.json'
+          node scripts/cloudtv_update_pins.mjs
+          case "$CLOUDTV_TARGET" in
+            android-mobile) name=MarcoMovie-Android-Mobile-APK ;;
+            android-tv) name=MarcoMovie-Android-TV-APK ;;
+            windows) name=MarcoMovie-Windows-x64 ;;
+            ios) name=MarcoMovie-iOS15-Compat-IPA ;;
+            *) exit 1 ;;
+          esac
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          stamp=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          echo "CLOUDTV_RUN_DATE=$stamp" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ runner.temp }}/cloudtv-artifact
+      - name: Confirm version, platform, ABI, signature and checksums
+        env:
+          CLOUDTV_NOTES: ${{ inputs.cloudtv_notes }}
+        run: |
+          set -euo pipefail
+          if [[ $CLOUDTV_TARGET == android-* ]]; then
+            export MARCOMOVIE_BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+            test -f "$MARCOMOVIE_BUILD_TOOLS/lib/apksigner.jar"
+          fi
+          python scripts/cloudtv_stage.py "$RUNNER_TEMP/cloudtv-artifact" "$RUNNER_TEMP/cloudtv-ready"
+      - name: Seal the public snapshot and aggregate index
+        env:
+          CLOUDTV_UPDATE_KEY_PKCS8: ${{ secrets.CLOUDTV_UPDATE_KEY_PKCS8 }}
+        run: node scripts/cloudtv_sign.mjs "$RUNNER_TEMP/cloudtv-ready"
+      - name: Publish verified artifacts before advancing the index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ready="$RUNNER_TEMP/cloudtv-ready"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/cloudtv" --jq .sha)" = "$(git rev-parse HEAD)"
+          node scripts/cloudtv_publish.mjs "$ready"
+          mkdir -p updates
+          cp "$ready/index.json" updates/index.json
+          git add -- updates/index.json
+          if test -f "$ready/legacy.json"; then
+            legacy="updates/$CLOUDTV_TARGET-$CLOUDTV_CHANNEL.json"
+            cp "$ready/legacy.json" "$legacy"
+            git add -- "$legacy"
+          fi
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "CloudTV $CLOUDTV_TARGET $CLOUDTV_CHANNEL release index"
+          git -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/cloudtv
 
   publish-release:
     name: Attach Multiplatform Assets & Promote Official Release

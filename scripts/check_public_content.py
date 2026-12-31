@@ -104,6 +104,7 @@ TV_DANMU_HOSTS = {
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
+    'scripts/test_cloudtv_updates.mjs': {'https://testflight.apple.com/join/T123'},
     'web/admin/src/updates-page.js': {'https://gh-proxy.org/', 'https://ghfast.top/'},
     'web/tests/browser-updates.mjs': {'https://cdn.example.org/cache'},
     # Reviewed download prefixes, never used for credentials or fetching the index.
