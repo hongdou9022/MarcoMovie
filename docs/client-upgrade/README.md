@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-145 网站统一检查四端更新](android-library/ct145.md)。管理员操作和首次发版见[发布说明](client-releases.md)，接口与签名格式见[更新协议](update-contract.md)。家庭电视、Apple 设备及实际部署按[待验证清单](android-library/待验证.md#ct145)记录。
+
 - [CT-140～144 Windows、网页账号、直播、版本与评分](android-library/ct140-144.md)。包括文档问题对照、手机平板和 TV 评分显示、旧电视网站接口兼容与[版本机制](android-library/ct143.md)。
 
 - [CT-125～132 四端弹幕、播放交接和同步复核](android-library/ct125-132.md)。包括统一分段样本、电视输入与音频对照、手机进度保存、观影事件拆分、Windows 单线重试和自动回归。真机按[当前待验证清单](android-library/待验证.md#home)记录。

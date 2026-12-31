@@ -2,7 +2,9 @@
 
 ## CloudTV 客户端升级项目记忆（2026-12-31）
 
-- [CT-140～144 Windows、网站和影片评分](docs/client-upgrade/android-library/ct140-144.md) 主工程代码至 `740f7e96`。Windows 改进续播确认、原生组件换线、弹幕选期和拼音。网页可切换账号，点播与直播分开。四端修复管理员评分，TV 需要配套的新网站。MuMu 三种布局已核验。未发版，当前机制见[版本与更新](docs/client-upgrade/android-library/ct143.md)，设备补测见[现行清单](docs/client-upgrade/android-library/待验证.md)。
+- [CT-145 网站更新配置与四端发布](docs/client-upgrade/android-library/ct145.md) 集成至 `f389592b`。管理员在「系统 → 更新配置」管理 GitHub 签名清单、检查间隔和下载代理。设备按平台、构建号与渠道匹配。已核对两套网站、MuMu 三种布局和 Windows 便携包。默认只构建，未对外发布。见[首次启用](docs/client-upgrade/client-releases.md)与[设备补测](docs/client-upgrade/android-library/待验证.md#ct145)。
+
+- [CT-140～144 Windows、网站和影片评分](docs/client-upgrade/android-library/ct140-144.md) 主工程代码至 `740f7e96`。Windows 改进续播确认、原生组件换线、弹幕选期和拼音。网页可切换账号，点播与直播分开。四端修复管理员评分，TV 需要配套的新网站。MuMu 三种布局已核验。未发版，当时机制见[版本与更新](docs/client-upgrade/android-library/ct143.md)，设备补测见[现行清单](docs/client-upgrade/android-library/待验证.md)。
 
 - [CT-133～139 首页、播放、弹幕与观影同步](docs/client-upgrade/android-library/ct133-139.md)。TV 修复首页分批加载的焦点与重复建卡、暂停和取流区间问题。手机和 TV 在后台确认播放边界写盘，保持计时采样和账号隔离。四端分别修正同日多期及弹幕时钟。Windows 本机与显式配对分别验证。旧系统模拟器仍有带音轨时长等待和音频欠载，见[实机清单](docs/client-upgrade/android-library/待验证.md#play)。
 

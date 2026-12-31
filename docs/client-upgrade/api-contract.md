@@ -1,5 +1,11 @@
 # Web 服务端接口与客户端接入
 
+## CT-145　网站与客户端更新
+
+- 管理员用 `GET` 和 `PATCH /api/v2/admin/updates` 查看和保存完整设置。用 `POST /api/v2/admin/updates/check` 检查已保存的配置。写操作校验当前网页账号、CSRF 及配置修订号。
+- 已绑定的大会员设备使用 `GET /api/v2/me/updates`，提交 `build`、`abi`、`os` 和 `channel`。平台以登录设备为准。检查读已验证缓存，无须设备访问 GitHub 查询版本。
+- 详见[数据结构、代理与签名](update-contract.md)、[发布流程](client-releases.md)和[验收记录](android-library/ct145.md)。
+
 ## CT-141、142　网页账号切换与直播分流
 
 - 网页用当前会话和刷新 Cookie、同源请求及 `X-CSRF-Token` 调用 `POST /api/v2/auth/switch`。首次切换提交 `username`、`password`，切回近期账号只提交其 `id`。后者还需匹配当前浏览器的 HttpOnly 选择凭据。接口拒绝设备登录。
