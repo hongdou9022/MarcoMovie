@@ -1,0 +1,377 @@
+package com.cloud.movie;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+import okhttp3.*;
+import org.json.*;
+
+// SDK UI, account and HTTP boundaries only. No user credentials, device, DNS or live providers.
+final class MainActivity extends android.app.Activity {
+    int generation, engineEpoch;
+    boolean privateMode;
+    Cms.Config config;
+    Object current = new Object();
+    File cache;
+    final android.os.Handler ui = new android.os.Handler();
+    final Deque<Runnable> jobs = new ArrayDeque<>();
+    boolean isTvDevice() { return false; }
+    public File getCacheDir() { return cache; }
+    Future<?> submitPage(Runnable task) { jobs.add(task); return null; }
+    void drain() {
+        ui.drain();
+        while (!jobs.isEmpty()) {
+            jobs.remove().run();
+            ui.drain();
+        }
+    }
+}
+
+final class CloudTvSession {
+    static final CloudTvSession S = new CloudTvSession();
+    static CloudTvSession get(android.content.Context ctx) { return S; }
+    long epoch;
+    MobileWebsiteMetadata profile = MobileWebsiteMetadata.EMPTY;
+    MobileWebsiteMetadata verifiedMetadata() { return profile; }
+    String ownerAt(long g) { return g == epoch ? "fixture-owner-" + epoch : ""; }
+    long generation() { return epoch; }
+}
+
+final class MobileSeriesScrape {
+    static JSONObject load(MainActivity a, Cms.Site site, Cms.Video v) { return null; }
+}
+
+final class ProxyAddress {
+    static HttpURLConnection openHttpConnection(URL url) {
+        MobileDirectRatingChecks.require(url.getHost().equals("api.mdblist.com")
+                && url.getQuery().contains("apikey="), "MDBList URL");
+        return new HttpURLConnection(url) {
+            public void connect() {}
+            public void disconnect() {}
+            public boolean usingProxy() { return false; }
+            public int getResponseCode() {
+                MobileDirectRatingChecks.require(!getInstanceFollowRedirects(), "no redirect");
+                return 200;
+            }
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(MobileDirectRatingChecks.body(url.getPath())
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+        };
+    }
+}
+
+public final class MobileDirectRatingChecks {
+    static final CloudTvSession S = CloudTvSession.S;
+    static final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    static final CountDownLatch artworkEntered = new CountDownLatch(1);
+    static final CountDownLatch artworkReleased = new CountDownLatch(1);
+    static final Map<String,String> replies = new HashMap<>();
+    static final String search = "/3/search/multi", movie = "/3/movie/27205", list = "/tmdb/movie/27205";
+    static final String movieData = "{\"id\":27205,\"title\":\"盗梦空间\",\"release_date\":\"2010-07-16\","
+            + "\"overview\":\"合成简介\",\"vote_average\":8.372}";
+    static final String scores = "{\"score\":86,\"type\":\"movie\",\"ids\":{\"tmdb\":27205},"
+            + "\"ratings\":[{\"source\":\"tomatoes\",\"value\":86,\"score\":86},"
+            + "{\"source\":\"tmdb\",\"value\":83}]}";
+    static final String results = "{\"page\":1,\"total_pages\":1,\"results\":["
+            + "{\"media_type\":\"movie\",\"id\":9,\"title\":\"盗梦空间\",\"release_date\":\"1990-01-01\"},"
+            + "{\"media_type\":\"tv\",\"id\":1,\"name\":\"盗梦空间\",\"first_air_date\":\"2010-05-01\"},"
+            + "{\"media_type\":\"movie\",\"id\":27205,\"title\":\"盗梦空间\",\"release_date\":\"2010-07-16\","
+            + "\"vote_average\":8.37}]}";
+    static void require(boolean ok, String label) {
+        if (!ok) throw new AssertionError(label);
+    }
+    static String body(String path) {
+        requests.add(path);
+        if (path.equals(search) && S.profile.revision==10) {
+            artworkEntered.countDown();
+            try {
+                require(artworkReleased.await(8,TimeUnit.SECONDS),"blocked poster timeout");
+            } catch (InterruptedException e) { throw new AssertionError(e); }
+        }
+        require(replies.containsKey(path), "unexpected provider route: " + path);
+        return replies.get(path);
+    }
+    static void transport() throws Exception {
+        OkHttpClient client = new OkHttpClient.Builder()
+            .dns(host -> {throw new AssertionError("unexpected DNS");})
+            .addInterceptor(chain -> {
+                Request req = chain.request();
+                require(req.url().host().equals("api.themoviedb.org")
+                        && req.url().queryParameter("api_key") == null
+                        && ("Bearer " + S.profile.tmdbKey).equals(req.header("Authorization")),
+                        "official bearer request");
+                if (req.url().encodedPath().equals(search))
+                    require("盗梦空间".equals(req.url().queryParameter("query")), "Chinese query");
+                return new Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                        .code(200).message("OK")
+                        .body(ResponseBody.create(MediaType.get("application/json"),body(req.url().encodedPath())))
+                        .build();
+            }).build();
+        java.lang.reflect.Field f=TmdbService.class.getDeclaredField("tmdbOkClient");
+        f.setAccessible(true);
+        f.set(null,client);
+    }
+    static MobileWebsiteMetadata settings(int rev, boolean tmdb) throws Exception {
+        return settings(rev,tmdb,"");
+    }
+    static MobileWebsiteMetadata settings(int rev, boolean tmdb, String proxy) throws Exception {
+        JSONObject part = new JSONObject().put("mode",tmdb ? "enabled" : "disabled");
+        if (!proxy.isEmpty()) part.put("apiProxy",proxy).put("imageProxy",proxy);
+        if (tmdb) part.put("apiKey","eyJ"+UUID.randomUUID().toString());
+        return MobileWebsiteMetadata.read(new JSONObject().put("revision",rev).put("schemaVersion",1)
+                .put("tmdb",part)
+                .put("mdblist",new JSONObject().put("mode","enabled").put("apiKey",UUID.randomUUID().toString()))
+                .put("ratings",new JSONObject().put("managed",true).put("douban",true)
+                         .put("tmdb",true).put("mdblist",true).put("rotten",true)));
+    }
+
+    final MainActivity a;
+    final Cms.Site s = new Cms.Site();
+    final Cms.Site[] activeSiteRef = {s};
+    final Cms.Video[] activeVideoRef = new Cms.Video[1];
+    final JSONObject[] binding = {null};
+    final MobileRatingBadges.State ratingState = new MobileRatingBadges.State();
+    final String[] mdblistLookupKey = {""};
+    final Runnable[] retryRatings = {null};
+    final boolean[] boundForPlayback = {true};
+    final Runnable[] rerenderRatingsRef = {this::render};
+    String activeTmdbOriginalTitle = "";
+    String labels = "";
+    Runnable refreshRatings;
+    static String safeTrim(String s) { return s==null ? "" : s.trim(); }
+
+    void render() {
+        labels = MobileRatingBadges.formatCompactTmdbScore(ratingState.tmdbScore) + "/"
+                + MobileRatingBadges.formatCompactMdblistScore(ratingState.mdblistScore) + "/"
+                + MobileRatingBadges.formatCompactRtScore(ratingState.rtPercent);
+    }
+
+    MobileDirectRatingChecks(MainActivity a, Cms.Video v) {
+        this(a, v, true);
+    }
+
+    MobileDirectRatingChecks(MainActivity a, Cms.Video v, boolean ready) {
+        boundForPlayback[0] = ready;
+        this.a = a;
+        final Object screen=a.current;
+        final int ticket=a.generation;
+        final long ratingOwner=S.generation();
+        final Cms.Video listing=v;
+        final MobileDirectRatingChecks host=this;
+        activeVideoRef[0]=v;
+        final boolean isOfflineQaFixture=false;
+        // WATCH_CALLBACKS
+        if (ready) {
+            ratingState.begin(TmdbService.website(a));
+            enrichVerified.run();
+        }
+    }
+
+    static Cms.Video film() {
+        Cms.Video v=new Cms.Video();
+        v.id="site-50"; v.title="盗梦空间"; v.year="2010"; v.tag="电影";
+        return v;
+    }
+    static void verifyScore(MobileDirectRatingChecks p) {
+        require("8.4/86/86%".equals(p.labels), "three formatted scores: "+p.labels);
+        require(p.ratingState.tmdbScore==8.372 && !p.ratingState.listTmdb, "direct precision");
+    }
+
+    public static void main(String[] args) throws Exception {
+        transport();
+        MainActivity a = new MainActivity();
+        a.cache = new File(args[0],"cache");
+        String prefix="https://proxy.example.invalid/";
+        for (int size : new int[]{513,1024,1025}) {
+            String proxy=prefix+new String(new char[size-prefix.length()]).replace('\0','x');
+            try {
+                S.profile=settings(size,true,proxy);
+                require(size<=1024,"overlong website proxy accepted");
+                require((proxy+"/3").equals(new TmdbService.Endpoint(a).base)
+                        && (proxy+"/3").equals(TmdbService.apiBase(a))
+                        && proxy.equals(TmdbService.getImageProxy(a))
+                        && (proxy+"/t/p").equals(TmdbService.buildImageBase(S.profile.imageProxy)),
+                        "proxy silently fell back to official origin");
+            } catch (IOException bad) {
+                require(size==1025,"valid proxy rejected");
+            }
+        }
+        System.out.println("PASS website API/image proxy 513, 1024, reject 1025");
+        S.profile=MobileWebsiteMetadata.EMPTY;
+        replies.put(search,results);
+        replies.put(movie,movieData);
+        replies.put(list,scores);
+        MobileDirectRatingChecks p = new MobileDirectRatingChecks(a,film());
+        a.drain();
+        require(requests.isEmpty(),"cold page waits for verified settings");
+        S.profile=settings(1,true);
+        p.refreshRatings.run();
+        a.ui.drain();
+        a.jobs.remove().run();
+        a.engineEpoch++;
+        a.ui.drain();
+        require(p.ratingState.tmdbScore==8.372 && a.jobs.size()==1,"engine refresh lost callback");
+        a.drain();
+        verifyScore(p);
+        require(requests.equals(Arrays.asList(search,movie,list)), "one chain "+requests);
+        int finished=p.ratingState.request;
+        p.refreshRatings.run();
+        p.retryRatings[0].run();
+        a.drain();
+        require(requests.size()==3 && finished==p.ratingState.request,"304 does not restart");
+        System.out.println("PASS late config, Chinese no-ID, v4, engine refresh, 8.372 -> "+p.labels);
+
+        requests.clear();
+        new MobileDirectRatingChecks(a,film());
+        a.drain();
+        require(requests.isEmpty(),"positive cache");
+        S.profile=settings(10,true);
+        // Hold the poster's transport open while the direct watch page joins it.
+        FutureTask<JSONObject> poster=new FutureTask<>(() -> TmdbService.searchMultiSync(a,film().title));
+        new Thread(poster,"fixture-art").start();
+        require(artworkEntered.await(5,TimeUnit.SECONDS),"poster start");
+        p=new MobileDirectRatingChecks(a,film());
+        a.ui.drain();
+        Thread front=new Thread(a.jobs.remove(),"fixture-watch");
+        front.start();
+        try {
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while (front.isAlive() && front.getState()!=Thread.State.WAITING
+                    && requests.size()==1 && System.nanoTime()<deadline) Thread.sleep(5);
+            require(front.getState()==Thread.State.WAITING && requests.size()==1,
+                    "watch did not join poster request");
+        } finally {
+            artworkReleased.countDown();
+        }
+        require(poster.get(5,TimeUnit.SECONDS)!=null,"poster metadata");
+        front.join(5000);
+        require(!front.isAlive(),"watch request stalled");
+        a.drain();
+        verifyScore(p);
+        require(requests.equals(Arrays.asList(search,movie,list)),"shared artwork search "+requests);
+        System.out.println("PASS simultaneous artwork + direct page share one multi-search");
+        requests.clear();
+        S.profile=settings(11,true);
+        p=new MobileDirectRatingChecks(a,film(),false);
+        a.drain();
+        verifyScore(p);
+        require(requests.equals(Arrays.asList(search,movie,list)) && p.ratingState.tmdbMeta==null,
+                "unresolved listing scores without playback binding");
+        requests.clear();
+        S.profile=settings(2,true);
+        Cms.Video typed=film();
+        typed.tmdbMovieId="27205";
+        require(TmdbService.boundTmdbId(TmdbService.ratingBinding(film(),typed,true,null))==27205
+                && TmdbService.ratingBinding(film(),typed,false,null)==null,"listing ID scope");
+        JSONObject manual=new JSONObject().put("provider","tmdb").put("id","99").put("kind","tv");
+        require(TmdbService.ratingBinding(typed,typed,true,manual)==manual,"manual binding precedence");
+        p=new MobileDirectRatingChecks(a,typed);
+        a.ui.drain();
+        a.jobs.remove().run();
+        a.ui.drain();
+        require("8.3/86/86%".equals(p.labels),"early provider score");
+        a.drain();
+        verifyScore(p);
+        require(requests.equals(Arrays.asList(list,movie)),"typed route skips search");
+        System.out.println("PASS cache, typed movie ID and reverse completion order");
+
+        requests.clear();
+        S.profile=settings(3,true);
+        replies.put(list,"{}");
+        replies.put(movie,"{\"id\":27205,\"overview\":\"说明\"}");
+        p=new MobileDirectRatingChecks(a,typed);
+        a.drain();
+        require(p.ratingState.retryable() && "//".equals(p.labels),"missing scores are empty");
+        replies.put(list,scores);
+        replies.put(movie,movieData);
+        p.retryRatings[0].run();
+        a.drain();
+        verifyScore(p);
+        require(Collections.frequency(requests,list)==2 && Collections.frequency(requests,movie)==2,
+                "empty response not sticky");
+        S.profile=settings(30,true);
+        replies.put(list,"{\"score\":86,\"type\":\"movie\"}");
+        p=new MobileDirectRatingChecks(a,typed);
+        a.drain();
+        require("8.4/86/".equals(p.labels) && p.ratingState.retryable(),"partial result");
+        replies.put(list,scores);
+        p.retryRatings[0].run();
+        a.drain();
+        verifyScore(p);
+        System.out.println("PASS empty/partial cache and explicit retry");
+
+        requests.clear();
+        S.profile=settings(4,true);
+        Cms.Video tv=film(); tv.title="示例剧"; tv.tag="电视剧"; tv.tmdbSeriesId="27205";
+        replies.put("/tmdb/show/27205","{\"score\":73,\"type\":\"show\",\"ratings\":["
+                + "{\"source\":\"tomatoes\",\"value\":null,\"score\":77}]}");
+        replies.put("/3/tv/27205","{\"id\":27205,\"name\":\"示例剧\",\"overview\":\"说明\",\"vote_average\":7.5}");
+        replies.put("/3/tv/27205/season/1","{\"episodes\":[]}");
+        p=new MobileDirectRatingChecks(a,tv);
+        a.drain();
+        require("7.5/73/77%".equals(p.labels) && !requests.contains(list),"show namespace");
+        require(!TrackingRatingService.validDetail(new JSONObject(scores),27205,"","show")
+                && !TrackingRatingService.validDetail(new JSONObject(scores),3,"","movie"),"wrong response");
+        System.out.println("PASS show/movie ID isolation, nullable score and wrong responses");
+
+        requests.clear();
+        S.profile=settings(5,false);
+        replies.put("/search/movie","{\"search\":[{\"title\":\"另一片\",\"year\":2010,\"type\":\"movie\",\"ids\":{\"tmdb\":1}},"
+                + "{\"title\":\"盗梦空间\",\"year\":2010,\"type\":\"movie\",\"ids\":{\"tmdb\":27205}}]}");
+        p=new MobileDirectRatingChecks(a,film());
+        a.drain();
+        require("8.3/86/86%".equals(p.labels),"MDBList-only title match");
+        String ambiguous="{\"search\":[{\"title\":\"同名\",\"type\":\"movie\",\"ids\":{\"tmdb\":1}},"
+                + "{\"title\":\"同名\",\"type\":\"movie\",\"ids\":{\"tmdb\":2}}]}";
+        require(TrackingRatingService.selectMdblist(ambiguous,"同名","","movie")==null,"ambiguous");
+        require(TrackingRatingService.selectMdblist(ambiguous,"同名","","show")==null,"wrong kind");
+        TmdbService.SmartDetailQuery sm = TmdbService.buildSmartDetailQuery(film());
+        JSONObject same=new JSONObject(results).getJSONArray("results").getJSONObject(2);
+        require(TmdbService.pickSmartDetailHit(sm,new JSONArray().put(same)
+                .put(new JSONObject(same.toString()).put("id",2).put("popularity",999)),"")==null,
+                "TMDB namesakes");
+        require(TmdbService.pickSmartDetailHit(sm,new JSONArray().put(new JSONObject(same.toString())
+                .put("title",film().title+"2")),"")==null,"sequel");
+        require(TmdbService.pickSmartDetailHit(sm,new JSONArray().put(new JSONObject(same.toString())
+                .put("release_date","2011-01-01")),"")==null,"wrong year");
+        System.out.println("PASS fallback, ambiguity, sequel, wrong year and type");
+
+        requests.clear();
+        S.profile=settings(6,true);
+        p=new MobileDirectRatingChecks(a,typed);
+        a.ui.drain();
+        a.jobs.remove().run();
+        S.epoch++;
+        S.profile=settings(6,true);
+        a.drain();
+        require("//".equals(p.labels) && requests.equals(Collections.singletonList(list)),
+                "old-account jobs suppressed");
+        requests.clear();
+        p=new MobileDirectRatingChecks(a,typed);
+        a.drain();
+        verifyScore(p);
+        require(requests.size()==2,"same revision still separated by owner");
+        S.profile=settings(70,true);
+        p=new MobileDirectRatingChecks(a,typed);
+        a.ui.drain();
+        a.jobs.remove().run();
+        S.profile=settings(71,true);
+        a.drain();
+        require("//".equals(p.labels),"obsolete settings ignored");
+        p.refreshRatings.run();
+        a.drain();
+        verifyScore(p);
+        S.profile=settings(7,true);
+        p=new MobileDirectRatingChecks(a,typed);
+        a.ui.drain();
+        a.jobs.remove().run();
+        p.activeVideoRef[0]=tv;
+        a.drain();
+        require("//".equals(p.labels),"switched item ignored old result");
+        System.out.println("PASS account rotation, owner-specific cache and late title callback");
+    }
+}

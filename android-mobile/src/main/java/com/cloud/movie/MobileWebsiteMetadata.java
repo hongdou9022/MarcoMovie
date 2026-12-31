@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 /** Immutable, account-scoped read overlay. Never copy this data into portable or local preferences. */
 final class MobileWebsiteMetadata {
+    static final int MAX_PROXY_LENGTH = 1024;
     static final MobileWebsiteMetadata EMPTY = new MobileWebsiteMetadata();
     final String tmdbMode, tmdbKey, apiProxy, imageProxy, language;
     final String listMode, listKey;
@@ -72,7 +73,7 @@ final class MobileWebsiteMetadata {
     private static String endpoint(JSONObject o, String field) throws Exception {
         String raw = o.optString(field, "");
         if (raw.isEmpty()) return "";
-        if (raw.length() > 1024 || !"enabled".equals(o.getString("mode"))) throw invalid();
+        if (raw.length() > MAX_PROXY_LENGTH || !"enabled".equals(o.getString("mode"))) throw invalid();
         URI uri;
         try {
             uri = new URI(raw);

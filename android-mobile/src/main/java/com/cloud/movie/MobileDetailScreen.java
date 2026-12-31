@@ -502,6 +502,12 @@ final class MobileDetailScreen {
         host.applyPostureLayout(spec);
     }
 
+    static void mediaSettingsReady(MainActivity a) {
+        DetailPostureHost host = sActiveHost.get();
+        if (host != null && host.a == a && host.root == a.root && host.generation == a.generation
+                && host.refreshRatings != null) host.refreshRatings.run();
+    }
+
     static boolean isShowingVideo(MainActivity a, Cms.Site s, Cms.Video v) {
         if (a == null || s == null || v == null) return false;
         DetailPostureHost host = sActiveHost.get();
@@ -576,6 +582,7 @@ final class MobileDetailScreen {
         final boolean[] loadingDetached;
         MobilePostureLayout.Spec activeSpec;
         MobileWatchPage watch;
+        Runnable refreshRatings;
         int currentLayoutKind = -1;
         int lastTitleMaxWidthPx = 0;
         int lastHeroStageWidthPx = 0;
@@ -4076,40 +4083,16 @@ final class MobileDetailScreen {
         final MobileRatingBadges.State ratingState = new MobileRatingBadges.State();
         ratingState.hideSetup = true;
         final String[] mdblistLookupKey = {""};
-        final Runnable[] enrichVerifiedRef = {null};
-        final Runnable[] triggerMdblistRef = {null};
         final Runnable[] rerenderRatingsRef = {null};
-
-        final Runnable onOpenTmdbApi =
-                () ->
-                        MobileAccountPage.openMedia(
-                                a,
-                                () -> {
-                                    if (a.isFinishing()
-                                            || ticket != a.generation
-                                            || a.current != screen) return;
-                                    mdblistLookupKey[0] = "";
-                                    if (rerenderRatingsRef[0] != null) rerenderRatingsRef[0].run();
-                                    if (enrichVerifiedRef[0] != null) enrichVerifiedRef[0].run();
-                                });
-        final Runnable onOpenMdblistApi =
-                () ->
-                        MobileAccountPage.openMedia(
-                                a,
-                                () -> {
-                                    if (a.isFinishing()
-                                            || ticket != a.generation
-                                            || a.current != screen) return;
-                                    mdblistLookupKey[0] = "";
-                                    if (rerenderRatingsRef[0] != null) rerenderRatingsRef[0].run();
-                                    if (triggerMdblistRef[0] != null) triggerMdblistRef[0].run();
-                                });
-        final Runnable onRatingPrefsChanged =
-                () -> {
-                    if (a.isFinishing() || ticket != a.generation || a.current != screen) return;
-                    if (rerenderRatingsRef[0] != null) rerenderRatingsRef[0].run();
-                    if (triggerMdblistRef[0] != null) triggerMdblistRef[0].run();
-                };
+        final long ratingOwner = CloudTvSession.get(a).generation();
+        final Runnable[] retryRatings = {null};
+        final boolean[] boundForPlayback = {false};
+        final Runnable onRatingPrefsChanged = () -> {
+            if (!a.isFinishing() && ticket == a.generation && a.current == screen
+                    && retryRatings[0] != null) retryRatings[0].run();
+        };
+        final Runnable onOpenTmdbApi = () -> MobileAccountPage.openMedia(a, onRatingPrefsChanged);
+        final Runnable onOpenMdblistApi = onOpenTmdbApi;
         rerenderRatingsRef[0] =
                 () -> {
                     if (a.isFinishing() || ticket != a.generation || a.current != screen) return;
@@ -4424,59 +4407,38 @@ final class MobileDetailScreen {
                     }
                     final Cms.Video target = activeVideoRef[0];
                     if (target == null) return;
-                    final int tmdbIdSnap = activeTmdbId;
-                    final boolean isTvSnap =
-                            tmdbIdSnap > 0
-                                    ? activeTmdbIsTv
-                                    : !"movie".equals(resolveDetailMediaType(target));
-                    final String yearSnap =
-                            !activeTmdbYear.isEmpty() ? activeTmdbYear : safeTrim(target.year);
-                    final String origSnap = activeTmdbOriginalTitle;
-                    final String mKey =
-                            tmdbIdSnap
-                                    + "|"
-                                    + isTvSnap
-                                    + "|"
-                                    + safeTrim(target.title)
-                                    + "|"
-                                    + origSnap
-                                    + "|"
-                                    + yearSnap;
+                    final int request = ratingState.request;
+                    final MobileWebsiteMetadata profile = ratingState.profile;
+                    if (profile != TmdbService.website(a) || ratingOwner != CloudTvSession.get(a).generation())
+                        return;
+                    int id = ratingState.lookupId;
+                    TmdbService.SmartDetailQuery query = TmdbService.buildSmartDetailQuery(target);
+                    String title = query == null ? safeTrim(target.title) : query.title;
+                    String year = query == null ? safeTrim(target.year) : query.year;
+                    String type = query == null ? "" : query.preferredType;
+                    if (binding[0] != null) {
+                        title = binding[0].optString("title", title);
+                        year = binding[0].optString("year", year);
+                        type = binding[0].optString("kind", type);
+                    }
+                    String kind = id > 0 ? (ratingState.lookupTv ? "show" : "movie")
+                            : "movie".equals(type) ? "movie" : "tv".equals(type) ? "show" : "any";
+                    final String mKey = request + "|" + id + "|" + kind;
                     if (mKey.equals(mdblistLookupKey[0])) return;
                     mdblistLookupKey[0] = mKey;
                     TrackingRatingService.lookupMdblistAsync(
-                            a,
-                            target.title,
-                            origSnap,
-                            yearSnap,
-                            tmdbIdSnap,
-                            isTvSnap,
+                            a, title, activeTmdbOriginalTitle, year, id, kind,
+                            ratingState.refreshMissing,
                             mr -> {
-                                if (mr == null
-                                        || a.isFinishing()
-                                        || ticket != a.generation
-                                        || a.current != screen
-                                        || target != activeVideoRef[0]) {
-                                    return;
-                                }
-                                if (mr.mdblistScore > 0) {
-                                    ratingState.mdblistScore = mr.mdblistScore;
-                                }
-                                if (mr.rottenTomatoes > 0) {
-                                    ratingState.rtPercent = mr.rottenTomatoes;
-                                }
-                                if (mr.rtAudience > 0) ratingState.rtAudience = mr.rtAudience;
-                                if (mr.metacritic > 0) ratingState.metacritic = mr.metacritic;
-                                if (mr.imdb > 0) ratingState.imdbScore = mr.imdb;
-                                if (mr.trakt > 0) ratingState.traktScore = mr.trakt;
-                                if (mr.tmdb > 0 && ratingState.tmdbScore <= 0) {
-                                    ratingState.tmdbScore = mr.tmdb;
-                                }
-                                ratingState.mdblistSettled = true;
+                                if (mr == null || a.isFinishing() || ticket != a.generation
+                                        || a.current != screen || target != activeVideoRef[0]
+                                        || request != ratingState.request || !mKey.equals(mdblistLookupKey[0])
+                                        || profile != TmdbService.website(a)
+                                        || ratingOwner != CloudTvSession.get(a).generation()) return;
+                                ratingState.accept(mr);
                                 rerenderRatingsRef[0].run();
                             });
                 };
-        triggerMdblistRef[0] = triggerMdblistLookup;
 
         final Runnable[] onCanonicalIdentityResolvedRef = {null};
         final String[] autoEpisodeScrapeKey = {""};
@@ -4484,6 +4446,14 @@ final class MobileDetailScreen {
                 () -> {
                     final Cms.Video target = activeVideoRef[0];
                     final org.json.JSONObject activeBindingSnapshot = binding[0];
+                    final int request = ratingState.request;
+                    final MobileWebsiteMetadata profile = ratingState.profile;
+                    final org.json.JSONObject providerBinding = TmdbService.ratingBinding(
+                            target, listing, s == activeSiteRef[0], activeBindingSnapshot);
+                    final int knownId = TmdbService.boundTmdbId(providerBinding);
+                    if (knownId > 0) {
+                        ratingState.matched(knownId, !"movie".equals(providerBinding.optString("kind")), 0);
+                    }
                     final Runnable triggerKeylessAutoEpisodes =
                             () -> {
                                 if (a.isFinishing()
@@ -4496,7 +4466,8 @@ final class MobileDetailScreen {
                                         || target == null) {
                                     return;
                                 }
-                                if (binding[0] != null || !activeTmdbEpisodes.isEmpty()) return;
+                                if (!boundForPlayback[0] || binding[0] != null || !activeTmdbEpisodes.isEmpty())
+                                    return;
                                 String scrapeKey =
                                         (target.id == null ? "" : target.id)
                                                 + "|"
@@ -4546,12 +4517,18 @@ final class MobileDetailScreen {
                                                 || target != activeVideoRef[0]) {
                                             return;
                                         }
+                                        if (request != ratingState.request || profile != TmdbService.website(a)
+                                                || ratingOwner != CloudTvSession.get(a).generation()) return;
+                                        if (knownId > 0) triggerMdblistLookup.run();
                                         TmdbService.Callback<TmdbService.EnrichedMeta> onMeta =
                                                 meta -> {
                                                     if (a.isFinishing()
                                                             || ticket != a.generation
                                                             || a.current != screen
                                                             || binding[0] != activeBindingSnapshot
+                                                            || request != ratingState.request
+                                                            || profile != TmdbService.website(a)
+                                                            || ratingOwner != CloudTvSession.get(a).generation()
                                                             || target != activeVideoRef[0]) {
                                                         return;
                                                     }
@@ -4560,6 +4537,15 @@ final class MobileDetailScreen {
                                                         rerenderRatingsRef[0].run();
                                                         triggerMdblistLookup.run();
                                                         triggerKeylessAutoEpisodes.run();
+                                                        return;
+                                                    }
+                                                    if (!boundForPlayback[0]) {
+                                                        // The listing may have no playable route. Never bind
+                                                        // its provisional identity into playback or history.
+                                                        ratingState.matched(meta.tmdbId, meta.isTv, meta.voteAverage);
+                                                        ratingState.tmdbSettled = true;
+                                                        rerenderRatingsRef[0].run();
+                                                        triggerMdblistLookup.run();
                                                         return;
                                                     }
                                                     activeTmdbId = meta.tmdbId;
@@ -4586,9 +4572,7 @@ final class MobileDetailScreen {
                                                     activeTmdbCast = safeTrim(meta.castLine);
                                                     activeTmdbEpisodes.putAll(meta.episodes);
                                                     ratingState.tmdbMeta = meta;
-                                                    if (meta.voteAverage > 0) {
-                                                        ratingState.tmdbScore = meta.voteAverage;
-                                                    }
+                                                    ratingState.matched(meta.tmdbId, meta.isTv, meta.voteAverage);
                                                     ratingState.tmdbSettled = true;
                                                     rerenderRatingsRef[0].run();
                                                     triggerMdblistLookup.run();
@@ -4619,9 +4603,19 @@ final class MobileDetailScreen {
                                                         onCanonicalIdentityResolvedRef[0].run();
                                                     }
                                                 };
-                                        if (activeBindingSnapshot != null) {
+                                        onMeta = new TmdbService.DetailCallback(onMeta, (id, tv, vote) -> {
+                                            if (a.isFinishing() || a.isDestroyed() || ticket != a.generation
+                                                    || a.current != screen || target != activeVideoRef[0]
+                                                    || request != ratingState.request
+                                                    || profile != TmdbService.website(a)
+                                                    || ratingOwner != CloudTvSession.get(a).generation()) return;
+                                            ratingState.matched(id, tv, vote);
+                                            rerenderRatingsRef[0].run();
+                                            triggerMdblistLookup.run();
+                                        });
+                                        if (providerBinding != null) {
                                             TmdbService.enrichDetailByBindingAsync(
-                                                    a, activeBindingSnapshot, target, onMeta);
+                                                    a, providerBinding, target, onMeta);
                                         } else {
                                             TmdbService.enrichDetailAsync(a, target, onMeta);
                                         }
@@ -4631,13 +4625,14 @@ final class MobileDetailScreen {
                     } else if (!isOfflineQaFixture) {
                         a.ui.postDelayed(
                                 () -> {
+                                    if (request != ratingState.request || profile != TmdbService.website(a))
+                                        return;
                                     triggerMdblistLookup.run();
                                     triggerKeylessAutoEpisodes.run();
                                 },
                                 260L);
                     }
                 };
-        enrichVerifiedRef[0] = enrichVerified;
         rerenderRatingsRef[0].run();
 
         if (!isOfflineQaFixture && !a.privateMode) {
@@ -4917,6 +4912,34 @@ final class MobileDetailScreen {
         host.watch = watch;
         host.applyPostureLayout(initSpec);
 
+        // Curated cards and slow/unavailable routes can stay on the listing
+        // indefinitely. Score that listing independently of playback readiness.
+        retryRatings[0] = () -> {
+            if (a.isDestroyed() || a.isFinishing() || a.privateMode || isOfflineQaFixture
+                    || ticket != a.generation || a.current != screen
+                    || ratingOwner != CloudTvSession.get(a).generation()) return;
+            if (!boundForPlayback[0]) {
+                if (activeVideoRef[0] != listing) return;
+                binding[0] = MobileSeriesScrape.load(a, s, listing);
+            }
+            MobileWebsiteMetadata current = TmdbService.website(a);
+            boolean retry = ratingState.profile == current;
+            if (retry && !ratingState.retryable()) return;
+            ratingState.begin(current);
+            ratingState.refreshMissing = retry;
+            mdblistLookupKey[0] = "";
+            rerenderRatingsRef[0].run();
+            enrichVerified.run();
+        };
+        host.refreshRatings = () -> {
+            if (ratingState.profile != TmdbService.website(a)) retryRatings[0].run();
+        };
+        if (!isOfflineQaFixture && !a.privateMode) {
+            a.ui.postDelayed(() -> {
+                if (!boundForPlayback[0]) host.refreshRatings.run();
+            }, 250L);
+        }
+
         final Runnable syncFavStyle =
                 () -> {
                     boolean faved =
@@ -5125,6 +5148,7 @@ final class MobileDetailScreen {
                         resolvedRatingKey[0] = "";
                     }
                     activeVideoRef[0] = v;
+                    boundForPlayback[0] = true;
                     syncFavStyle.run();
                     final Runnable refreshBinding =
                             () -> {
@@ -5132,15 +5156,7 @@ final class MobileDetailScreen {
                                         || a.current != screen
                                         || v != activeVideoRef[0]) return;
                                 binding[0] = MobileSeriesScrape.load(a, curSite, v);
-                                ratingState.tmdbScore = 0.0;
-                                ratingState.tmdbMeta = null;
-                                ratingState.mdblistScore = 0;
-                                ratingState.rtAudience = 0;
-                                ratingState.metacritic = 0;
-                                ratingState.imdbScore = 0.0;
-                                ratingState.traktScore = 0.0;
-                                ratingState.tmdbSettled = false;
-                                ratingState.mdblistSettled = false;
+                                ratingState.begin(TmdbService.website(a));
                                 mdblistLookupKey[0] = "";
                                 rerenderRatingsRef[0].run();
                                 activeTmdbId = 0;

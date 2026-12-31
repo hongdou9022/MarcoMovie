@@ -42,6 +42,65 @@ final class MobileRatingBadges {
         boolean doubanSettled;
         boolean tmdbSettled;
         boolean mdblistSettled;
+        int request;
+        int lookupId;
+        boolean lookupTv;
+        boolean refreshMissing;
+        boolean listTmdb;
+        boolean listRt;
+        MobileWebsiteMetadata profile;
+        Runnable updateSheet;
+        Cms.Video sheetVideo;
+        MobileBottomSheet.SheetHandle sheet;
+
+        void begin(MobileWebsiteMetadata next) {
+            request++;
+            refreshMissing = false;
+            profile = next;
+            lookupId = 0;
+            tmdbScore = imdbScore = traktScore = 0;
+            tmdbMeta = null;
+            mdblistScore = rtAudience = metacritic = 0;
+            if (listRt) rtPercent = 0;
+            listRt = listTmdb = false;
+            tmdbSettled = next.tmdbKey.isEmpty();
+            mdblistSettled = next.listKey.isEmpty();
+        }
+
+        void matched(int id, boolean tv, double vote) {
+            lookupId = id;
+            lookupTv = tv;
+            if (vote > 0 && vote <= 10) {
+                tmdbScore = vote;
+                listTmdb = false;
+            }
+        }
+
+        void accept(TrackingRatingService.MultiRating result) {
+            mdblistScore = result.mdblistScore;
+            if (result.rottenTomatoes > 0) {
+                rtPercent = result.rottenTomatoes;
+                listRt = true;
+            }
+            rtAudience = result.rtAudience;
+            metacritic = result.metacritic;
+            imdbScore = result.imdb;
+            traktScore = result.trakt;
+            if (result.tmdb > 0 && tmdbScore <= 0) {
+                tmdbScore = result.tmdb;
+                listTmdb = true;
+            }
+            mdblistSettled = true;
+        }
+
+        boolean retryable() {
+            if (profile == null || !tmdbSettled || !mdblistSettled) return false;
+            boolean missingTmdb = profile.tmdb && tmdbScore <= 0
+                    && (!profile.tmdbKey.isEmpty() || !profile.listKey.isEmpty());
+            boolean missingList = (profile.list && mdblistScore == 0)
+                    || (profile.rotten && rtPercent <= 0);
+            return missingTmdb || (!profile.listKey.isEmpty() && missingList);
+        }
 
         void resetForVideo() {
             doubanScore = 0.0;
@@ -192,6 +251,16 @@ final class MobileRatingBadges {
         host.removeAllViews();
         final State st = state != null ? state : new State();
         final MobileTheme.Palette p = MobileTheme.of(a);
+        if (st.sheet != null) {
+            if (st.sheet.isActive() && video == st.sheetVideo) {
+                st.updateSheet.run();
+            } else {
+                if (st.sheet.isActive()) st.sheet.dismiss();
+                st.sheet = null;
+                st.updateSheet = null;
+                st.sheetVideo = null;
+            }
+        }
         final String displayTitle =
                 video != null && video.title != null ? video.title.trim() : "影片评分";
 
@@ -260,7 +329,7 @@ final class MobileRatingBadges {
         }
 
         // 3. IMDb 评分 (Auto-surfaced inline when MDBList returns IMDb score)
-        if (st.imdbScore > 0.0 && st.imdbScore <= 10.0) {
+        if (isMdblistEnabled(a) && st.imdbScore > 0.0 && st.imdbScore <= 10.0) {
             View badge =
                     createBadgePill(
                             a,
@@ -329,6 +398,13 @@ final class MobileRatingBadges {
                 guide.setTag("detail-rt-config-guide");
                 addBadgeWithGap(a, host, guide);
             }
+        }
+        if (st.retryable() && onSettingsChanged != null) {
+            TextView retry = a.text("重试评分", 12f, p.accent);
+            retry.setPadding(a.dp(6), a.dp(6), a.dp(6), a.dp(6));
+            retry.setTag("detail-retry-ratings");
+            retry.setOnClickListener(v -> onSettingsChanged.run());
+            addBadgeWithGap(a, host, retry);
         }
     }
 
@@ -441,12 +517,24 @@ final class MobileRatingBadges {
         LinearLayout body = a.vertical();
         body.setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(8));
 
+        st.sheetVideo = video;
+        st.updateSheet = () -> fillBreakdown(a, p, body, hRef, video, st, onOpenTmdbApi,
+                onOpenMdblistApi, onSettingsChanged);
+        st.updateSheet.run();
+        st.sheet = hRef[0] = MobileBottomSheet.showHandle(
+                a, title.isEmpty() ? "多平台评分" : title, "多平台评分明细", null, null, body, true);
+    }
+
+    private static void fillBreakdown(MainActivity a, MobileTheme.Palette p, LinearLayout body,
+            MobileBottomSheet.SheetHandle[] hRef, Cms.Video video, State st, Runnable onOpenTmdbApi,
+            Runnable onOpenMdblistApi, Runnable onSettingsChanged) {
+        body.removeAllViews();
         Scores scores = st.effectiveScores(video, true, true);
         double db = scores.douban;
         int rt = scores.rtPercent;
 
         // 4 primary score cards
-        addScoreDetailRow(
+        if (isDoubanEnabled(a)) addScoreDetailRow(
                 a,
                 p,
                 body,
@@ -456,47 +544,49 @@ final class MobileRatingBadges {
                 "免登录免配置 · 自动抓取豆瓣公开评分",
                 null,
                 null);
-        addScoreDetailRow(
+        if (isTmdbEnabled(a)) addScoreDetailRow(
                 a,
                 p,
                 body,
                 KIND_TMDB,
                 "TMDB 评分",
-                st.tmdbScore > 0 ? String.format(Locale.US, "%.1f 分", st.tmdbScore) : "未获取",
-                isTmdbConfigured(a)
+                st.tmdbScore > 0 ? String.format(Locale.US, "%.1f 分", st.tmdbScore)
+                        : !st.tmdbSettled || !st.mdblistSettled ? "获取中" : "暂无评分",
+                st.listTmdb ? "由 MDBList 提供" : isTmdbConfigured(a)
                         ? (st.tmdbMeta != null && !st.tmdbMeta.genres.isEmpty()
-                                ? st.tmdbMeta.genres
-                                : "已通过 TMDB API 同步")
+                                ? st.tmdbMeta.genres : "TMDB 用户评分（满分 10）")
                         : "网站管理员配置 TMDB 后可获取评分和分集简介",
                 isTmdbConfigured(a) ? null : "查看设置",
                 () -> {
                     if (hRef[0] != null) hRef[0].dismiss();
                     if (onOpenTmdbApi != null) onOpenTmdbApi.run();
                 });
-        addScoreDetailRow(
+        if (isMdblistEnabled(a)) addScoreDetailRow(
                 a,
                 p,
                 body,
                 KIND_MDBLIST,
                 "MDBList 评分",
-                st.mdblistScore > 0 ? (st.mdblistScore + " / 100") : "未获取",
+                st.mdblistScore > 0 ? (st.mdblistScore + " / 100")
+                        : st.mdblistSettled ? "暂无评分" : "获取中",
                 TrackingRatingService.hasMdblistKey(a) ? "综合多平台加权指数（满分 100）" : "MDBList 由网站管理员统一配置",
                 TrackingRatingService.hasMdblistKey(a) ? null : "查看设置",
                 () -> {
                     if (hRef[0] != null) hRef[0].dismiss();
                     if (onOpenMdblistApi != null) onOpenMdblistApi.run();
                 });
-        addScoreDetailRow(
+        if (isRtEnabled(a)) addScoreDetailRow(
                 a,
                 p,
                 body,
                 rt > 0 && rt < 60 ? KIND_RT_ROTTEN : KIND_RT_FRESH,
                 "烂番茄指数",
-                rt > 0 ? (rt + "% " + (rt >= 60 ? "新鲜" : "烂")) : "未获取",
+                rt > 0 ? (rt + "% " + (rt >= 60 ? "新鲜" : "烂"))
+                        : st.mdblistSettled ? "暂无评分" : "获取中",
                 TrackingRatingService.hasMdblistKey(a)
                         ? (st.rtAudience > 0
                                 ? ("影评人新鲜度 · 观众爆米花 " + st.rtAudience + "%")
-                                : "已通过 MDBList 官方接口获取")
+                                : st.listRt ? "由 MDBList 提供" : "影评人新鲜度")
                         : "网站管理员配置 MDBList 后可获取官方评分",
                 TrackingRatingService.hasMdblistKey(a) ? null : "查看设置",
                 () -> {
@@ -517,7 +607,7 @@ final class MobileRatingBadges {
             if (extras.length() > 0) extras.append("   ·   ");
             extras.append("Metacritic ").append(st.metacritic);
         }
-        if (extras.length() > 0) {
+        if (isMdblistEnabled(a) && extras.length() > 0) {
             a.gap(body, 4);
             TextView extraTv = a.text("附加口碑：" + extras, 12f, p.textSecondary);
             extraTv.setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8));
@@ -544,9 +634,6 @@ final class MobileRatingBadges {
                 });
         body.addView(manageBtn, new LinearLayout.LayoutParams(-1, -2));
 
-        hRef[0] =
-                MobileBottomSheet.showHandle(
-                        a, title.isEmpty() ? "多平台评分" : title, "多平台评分明细", null, null, body, true);
     }
 
     private static void addScoreDetailRow(
