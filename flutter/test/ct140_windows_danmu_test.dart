@@ -10,13 +10,13 @@ import 'package:marco_movie/core/danmu/windows_danmu_worker.dart';
 
 const query = DanmuMatchQuery(
     title: '后会友期', episodeTitle: '20261225', episodeIndex: 1, year: '2026');
-const page = 'https://www.mgtv.com/b/317/14.html';
+const page = '/b/317/14.html';
 const show = {
   'source': 'imgo',
   'title': '后会友期(2026)【综艺】from imgo',
   'year': 2026,
   'episodes': [
-    {'title': '2026-12-25 第11期:冬日', 'url': page}
+    {'title': '2026-12-25 第11期:冬日', 'url': 'https://fixture.invalid/b/317/14.html'}
   ]
 };
 
@@ -24,7 +24,7 @@ Future<void> verify(BuiltinJob job) async {
   final events = <String>[];
   final provider = WindowsDanmuProvider(job: (q, token) async* {
     if (q['method'] == 'window') {
-      events.add('${q['url']}#${q['index']}');
+      events.add('${Uri.parse(q['url']).path}#${q['index']}');
       yield {
         'done': {
           'first': 1,
