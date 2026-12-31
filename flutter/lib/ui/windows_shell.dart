@@ -34,6 +34,11 @@ extension _WindowsShell on _AdaptiveShellState {
     );
   }
 
+  bool _windowsComposing(TextEditingController controller) {
+    final value = controller.value;
+    return value.isComposingRangeValid && !value.composing.isCollapsed;
+  }
+
   Future<void> _tryWindowsReplacement(WindowsPlaybackFallback task, CmsSite site,
       CmsVideo video, WatchHistoryEntry? history, String? media) async {
     final profile = widget.storage.windowsCatalog;
@@ -2461,11 +2466,17 @@ extension _WindowsShell on _AdaptiveShellState {
               decoration: const InputDecoration(
                   hintText: '搜索全部频道', prefixIcon: Icon(CupertinoIcons.search)),
               onChanged: (v) {
-                if (_liveSearchController.value.isComposingRangeValid) return;
+                if (_windowsComposing(_liveSearchController)) return;
                 _updateWindowsState(() => _liveSearchQuery = v);
               },
-              onSubmitted: (v) =>
-                  _updateWindowsState(() => _liveSearchQuery = v)),
+              onEditingComplete: () {
+                if (!_windowsComposing(_liveSearchController)) FocusScope.of(context).unfocus();
+              },
+              onSubmitted: (v) {
+                if (!_windowsComposing(_liveSearchController)) {
+                  _updateWindowsState(() => _liveSearchQuery = v);
+                }
+              }),
           const SizedBox(height: 12),
           if (_liveLoading) const LinearProgressIndicator(minHeight: 2),
           if (profile != null && _liveError != null && channels.isNotEmpty)
@@ -3151,11 +3162,13 @@ extension _WindowsShell on _AdaptiveShellState {
                             hintText: '搜索影片、剧集',
                             prefixIcon: Icon(CupertinoIcons.search),
                             border: InputBorder.none),
+                        // Enter may confirm the IME candidate. The default
+                        // editing-complete handler clears composition first.
+                        onEditingComplete: () {
+                          if (!_windowsComposing(_searchController)) FocusScope.of(context).unfocus();
+                        },
                         onSubmitted: (kw) {
-                          if (_searchController.value.isComposingRangeValid) {
-                            return;
-                          }
-                          _runGlobalSearch(kw);
+                          if (!_windowsComposing(_searchController)) _runGlobalSearch(kw);
                         })),
                 if (widget.storage.windowsCatalog != null)
                   IconButton(

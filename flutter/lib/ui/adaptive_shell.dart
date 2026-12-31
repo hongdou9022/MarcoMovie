@@ -4201,7 +4201,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     if (trimmed.isEmpty || _config == null || !mounted) return;
     final desktop = Platform.isWindows && isWindowsDesktopUi &&
         WindowsAppearanceScope.maybeOf(context) != null;
-    if (desktop && _isClosingWindow) return;
+    if (desktop && (_isClosingWindow || _windowsComposing(_searchController))) return;
     _stopWindowsFallback();
     final epoch = ++_searchEpoch;
     final storage = widget.storage;
