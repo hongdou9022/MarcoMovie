@@ -20,7 +20,9 @@ Android 更新索引独立于账号服务。schema 2 含 platform、channel、ve
 
 ## CT-26　全站影视元数据（2026-12-24）
 
-沿用 `/api/v2/me/media-settings`。管理接口仅限管理员网页会话，会员访问返回 403。设备端仍须验证大会员身份和设备归属，读取唯一管理员的资料。缓存标识更新为 `media-3`，同修订的旧个人缓存也会重新获取。没有管理员配置时返回默认状态，忽略旧会员资料。网盘接口不变。
+沿用 `/api/v2/me/media-settings`。管理接口仅限管理员网页会话，会员访问返回 403。设备端仍须验证大会员身份和设备归属，读取唯一管理员的资料。没有管理员配置时返回默认状态，忽略旧会员资料。网盘接口仍按个人账号独立管理。
+
+新版 Android TV 在每次获取影视资料时携带 `X-CloudTV-Media: 2`，包括 304 后的重试。服务端在响应中添加 `Vary: X-CloudTV-Media`，使用独立的 `media-3-tv2` 缓存标识。未声明或声明未知值的 TV 保持旧版 TMDB 响应，沿用 `media-3`。切换这两种响应时，即使修订号相同也要取回完整数据。旧服务器只返回 TMDB 时，新 TV 仍可使用已有字段。
 
 ## CT-25　会话与网盘权限（2026-12-24）
 
@@ -102,7 +104,7 @@ Android 更新索引独立于账号服务。schema 2 含 platform、channel、ve
 | `GET /api/v2/me/subscription/config` 和令牌下载 | 直播位于 `lives`，每项含稳定的 `key`、`name` 和 `url`。可带 `epg`、`logo`、`ua`、`referer`、`origin`、`type` 和 `timeout`。上游相对路径按所在订阅解析。只接收 HTTP(S) 播放列表，过滤用户信息、查询串、片段、私密请求头和不可发布字段。 |
 | 浏览器 `GET /api/v2/me/media-settings` | 管理员的 Web 会话。返回 `revision`、`updatedAt`、`tmdb`、`mdblist` 与 `ratings`。用 `configured` 表示已保存密钥，响应不回显密钥。 |
 | 浏览器 `PATCH /api/v2/me/media-settings` | 管理员同源会话、CSRF 头和当前 `revision`。至少提交一个分组。过期写入返回 409，重读后由用户决定。设置密钥时传 `apiKey`，省略保留，传 null 清除。切换到非空的新 TMDB API 代理并继续用旧密钥时须重新提供密钥。 |
-| 设备 `GET /api/v2/me/media-settings/device` | 仅已绑定 Android Bearer，按大会员账号、设备种类和管理员配置修订缓存。支持 `If-None-Match` 与 304。响应含 `schemaVersion: 1`、修订和 TMDB。手机、平板另收 MDBList 与评分开关。只有启用服务才发出其密钥。 |
+| 设备 `GET /api/v2/me/media-settings/device` | 使用已绑定大会员设备的 Bearer。按账号、设备种类、TV 响应类型和管理员配置修订生成 ETag。支持 `If-None-Match` 与 304。所有响应含 `schemaVersion: 1`、`revision` 和 `tmdb`。Android 手机与平板、iOS 与 iPadOS、Windows 和声明支持完整评分的新 TV 同时获得 `mdblist`、`ratings`。只有启用的服务才下发密钥。 |
 | 浏览器 `GET /api/v2/me/drive-settings` | 大会员本人的 Web 会话。返回 `revision`、`updatedAt` 和 `drives`，每项只含布尔值 `configured`。 |
 | 浏览器 `PATCH /api/v2/me/drive-settings` | 大会员本人的同源会话、CSRF 头、当前 `revision` 和非空的 `drives` 变更集。传单行凭证字符串保存，传 null 清除，省略保留。首次写入用修订 0。并发冲突返回 409。仅返回更新后的配置状态。 |
 | 设备 `GET /api/v2/me/drive-settings/device` | 仅限本人大会员账号的已绑定 Android Bearer，返回 `schemaVersion: 1`、`revision` 和只包含已配置项的 `drives` 字符串映射。支持 `If-None-Match` 和 304。设备无写权限。 |
