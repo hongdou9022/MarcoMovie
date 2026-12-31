@@ -104,6 +104,9 @@ TV_DANMU_HOSTS = {
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
+    # Reviewed download prefixes, never used for credentials or fetching the index.
+    'docs/client-upgrade/update-contract.md': {'https://gh-proxy.org/', 'https://ghfast.top/'},
+    'web/migrations/0016_client_updates.sql': {'https://gh-proxy.org/', 'https://ghfast.top/'},
     # Fixed, first-party CloudTV QR sign-in endpoints and synthetic responses.
     # UC TV OAuth and the user-confirmed HTTPS token exchange, not generic proxy targets.
     'web/worker/src/drive-qr-http.ts': {
