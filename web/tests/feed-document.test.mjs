@@ -24,6 +24,24 @@ test("TVBox text envelopes handle UTF-8 and normalize nested site and source arr
   assert.deepEqual(feedDocument('{"storeHouse":[{"sourceUrl":"./子仓"}]}').urls, [{url:"./子仓"}]);
 });
 
+test("nested live lists inherit playlist defaults without replacing explicit top-level lists", () => {
+  const video = { sites: [{ name: "同名", type: 0, api: "./dual" }],
+    lives: [{ name: "同名", type: 0, url: "./dual" }], logo: "./logo" };
+  const read = (extra = {}) => feedDocument(JSON.stringify({ video, epg: "./guide", ...extra }));
+  const doc = read();
+  assert.deepEqual(doc.sites, video.sites);
+  assert.deepEqual(doc.lives, video.lives);
+  assert.equal(doc.logo, video.logo);
+  assert.equal(doc.epg, "./guide");
+  assert.deepEqual(read({ sites: [] }).lives, video.lives);
+  assert.deepEqual(read({ video: { lives: video.lives } }).lives, video.lives);
+  const top = read({ lives: [], logo: "./top" });
+  assert.deepEqual(top.lives, []);
+  assert.equal(top.logo, "./top");
+  assert.throws(() => read({ video: { sites: "bad", lives: [] } }), /invalid_config/);
+  assert.throws(() => read({ video: { sites: [], lives: "bad" } }), /invalid_config/);
+});
+
 test("feed-only site defaults keep private fields available to the publication filter", () => {
   const { sites } = feedDocument(JSON.stringify({ sites: [
     { key: "source-1", type: "3", api: "csp_Test", header: { sample: "private" } },

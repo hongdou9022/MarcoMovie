@@ -395,7 +395,10 @@ func feedNormalizeLiveE(raw map[string]any, base string) (map[string]any, error)
 	}
 	return out, nil
 }
-func feedIsLive(raw map[string]any) bool { _, u := raw["url"]; _, a := raw["api"]; return u && !a }
+func feedIsLive(raw map[string]any) bool {
+	_, hasURL := raw["url"].(string)
+	return hasURL && !has(raw, "api")
+}
 func feedDocument(body string) (map[string]any, error) {
 	if !utf8.ValidString(body) {
 		return nil, errors.New("invalid_config")
@@ -503,12 +506,20 @@ func feedDocument(body string) (map[string]any, error) {
 	if doc == nil {
 		return nil, errors.New("invalid_config")
 	}
-	if _, ok := doc["sites"]; !ok {
-		if v, ok := doc["video"].(map[string]any); ok {
-			if sites, ok := v["sites"].([]any); ok {
-				doc["sites"] = sites
-				if jar, ok := v["spider"]; ok {
-					doc["spider"] = jar
+	// Top-level lists win independently, including empty lists. Validate the
+	// nested ones below too, before replacing any previously collected lines.
+	if v, ok := doc["video"].(map[string]any); ok {
+		if !has(doc, "sites") && has(v, "sites") {
+			doc["sites"] = v["sites"]
+			if v["spider"] != nil {
+				doc["spider"] = v["spider"]
+			}
+		}
+		if !has(doc, "lives") && has(v, "lives") {
+			doc["lives"] = v["lives"]
+			for _, key := range []string{"logo", "epg"} {
+				if v[key] != nil {
+					doc[key] = v[key]
 				}
 			}
 		}

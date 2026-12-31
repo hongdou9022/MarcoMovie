@@ -76,8 +76,17 @@ export function feedDocument(body) {
   }
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw Error("invalid_config");
-  if (data.sites === undefined && Array.isArray(data.video?.sites))
-    data = { ...data, sites: data.video.sites, spider: data.video.spider ?? data.spider };
+  // Each explicit list (including []) wins over the corresponding video list.
+  // Keep malformed nested lists visible to validation before reconciling a feed.
+  if (data.sites === undefined && data.video?.sites !== undefined) {
+    data.sites = data.video.sites;
+    if (data.video.spider != null) data.spider = data.video.spider;
+  }
+  if (data.lives === undefined && data.video?.lives !== undefined) {
+    data.lives = data.video.lives;
+    for (const key of ["logo", "epg"])
+      if (data.video[key] != null) data[key] = data.video[key];
+  }
   if (data.urls === undefined && Array.isArray(data.storeHouse))
     data.urls = data.storeHouse.map((entry) => ({ url: entry?.sourceUrl }));
   if ((data.sites !== undefined && !Array.isArray(data.sites)) ||
