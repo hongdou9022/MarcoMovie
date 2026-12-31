@@ -405,6 +405,8 @@ public final class Cms {
         public final List<String> embyItemOrder = new ArrayList<>();
         public final List<Line> lines = new ArrayList<>();
         boolean hasPendingLinkNotice;
+        // Keep the CMS category separate from vod_class (genres) and from provider-issued ids.
+        String ratingType = "", ratingOriginalTitle = "";
         // Some search pages only advertise providers, without episode URLs until detail.
         String searchPlayFrom = "";
 
@@ -3948,6 +3950,11 @@ public final class Cms {
         v.year = optSafeString(j, "vod_year", "");
         v.area = optSafeString(j, "vod_area", "");
         v.genre = optSafeString(j, "vod_class", optSafeString(j, "type_name", ""));
+        String category = optSafeString(j, "type_name", "").trim().toLowerCase(Locale.ROOT);
+        if (category.equals("电影") || category.equals("电影片") || category.equals("movie"))
+            v.ratingType = "movie";
+        else if (TV_CATEGORY.matcher(category).matches()) v.ratingType = "tv";
+        v.ratingOriginalTitle = ratingOriginalTitle(j);
         v.actor = optSafeString(j, "vod_actor", "");
         v.director = optSafeString(j, "vod_director", "");
         double dbVal = parseValidDoubanScore(optSafeString(j, "vod_douban_score", ""));
@@ -4032,6 +4039,55 @@ public final class Cms {
             }
         }
         return v;
+    }
+
+    private static final java.util.regex.Pattern TV_CATEGORY =
+            java.util.regex.Pattern.compile("电视剧|连续剧|剧集|美剧|日剧|韩剧|国产剧|港台剧|欧美剧|tv|show|series");
+    // vod_en is often a slug or romanization. Never forward a raw CMS alias, path or query.
+    private static final String[] ORIGINAL_TITLE_FIELDS = {
+        "original_title", "original_name", "vod_original_title", "vod_original_name", "vod_en"
+    };
+    private static final java.util.regex.Pattern ORIGINAL_TITLE_TEXT =
+            java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9 '-]{1,79}");
+    private static final java.util.regex.Pattern ENGLISH_TITLE_TEXT =
+            java.util.regex.Pattern.compile("[A-Z][a-z]+(?: [A-Za-z0-9'-]+)*");
+    private static final java.util.regex.Pattern UNSAFE_TITLE =
+            java.util.regex.Pattern.compile(
+                    "(?i)[A-Za-z0-9]{24,}|[0-9]{5,}|https?|www|ftp|api[ -]?key|token|secret|password|passwd|auth|bearer|cookie|session|signature|credential");
+    private static final java.util.regex.Pattern PINYIN_SYLLABLE =
+            java.util.regex.Pattern.compile(
+                    "(?:[bpmfdtnlgkhjqxrzcsyw]|zh|ch|sh)?(?:er|[aeiouv]{1,3}(?:ng|n)?)");
+
+    private static boolean looksRomanized(String name) {
+        String letters = name.toLowerCase(Locale.ROOT).replaceAll("[0-9 '-]", "");
+        boolean[] end = new boolean[letters.length() + 1];
+        java.util.regex.Matcher syllable = PINYIN_SYLLABLE.matcher(letters);
+        end[0] = true;
+        // Bounded syllable segmentation, including mixed case and joined/space-separated slugs.
+        for (int i = 0; i < letters.length(); i++) {
+            if (!end[i]) continue;
+            for (int j = i + 1; j <= Math.min(i + 6, letters.length()); j++)
+                if (syllable.region(i, j).matches()) end[j] = true;
+        }
+        return end[letters.length()];
+    }
+
+    private static String ratingOriginalTitle(JSONObject row) {
+        for (String key : ORIGINAL_TITLE_FIELDS) {
+            Object raw = row.opt(key);
+            if (!(raw instanceof String)) continue;
+            String title = (String) raw;
+            boolean slug = key.equals("vod_en");
+            if (title.length() > 80
+                    || (slug && !ENGLISH_TITLE_TEXT.matcher(title).matches())
+                    || !ORIGINAL_TITLE_TEXT.matcher(title).matches()
+                    || UNSAFE_TITLE.matcher(title).find()) continue;
+            title = title.trim().replaceAll(" +", " ");
+            if (title.length() < 2 || title.matches("(?i)null|unknown|undefined|none")) continue;
+            if (slug && looksRomanized(title)) continue;
+            return title;
+        }
+        return "";
     }
 
     private static void parseExplicitAliases(JSONObject j, List<String> out) {

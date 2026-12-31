@@ -1234,15 +1234,24 @@ final class TvDetailHost {
         // identity from the same item, never from the previously selected source.
         if (sameSourceItem
                 && target != fallback
-                && !target.hasRatingId()
-                && fallback.hasRatingId()
+                && (fallback.hasRatingId()
+                        || !fallback.ratingType.isEmpty()
+                        || !fallback.ratingOriginalTitle.isEmpty())
+                && (target.ratingType.isEmpty()
+                        || fallback.ratingType.isEmpty()
+                        || target.ratingType.equals(fallback.ratingType))
                 && sameEdition(target, fallback)) {
-            target.tmdbId = fallback.tmdbId;
-            if (target.tmdbType.isEmpty()) target.tmdbType = fallback.tmdbType;
-            target.tmdbMovieId = fallback.tmdbMovieId;
-            target.tmdbSeriesId = fallback.tmdbSeriesId;
-            target.imdbId = fallback.imdbId;
-            target.imdbSeriesId = fallback.imdbSeriesId;
+            if (!target.hasRatingId() && fallback.hasRatingId()) {
+                target.tmdbId = fallback.tmdbId;
+                if (target.tmdbType.isEmpty()) target.tmdbType = fallback.tmdbType;
+                target.tmdbMovieId = fallback.tmdbMovieId;
+                target.tmdbSeriesId = fallback.tmdbSeriesId;
+                target.imdbId = fallback.imdbId;
+                target.imdbSeriesId = fallback.imdbSeriesId;
+            }
+            if (target.ratingType.isEmpty()) target.ratingType = fallback.ratingType;
+            if (target.ratingOriginalTitle.isEmpty())
+                target.ratingOriginalTitle = fallback.ratingOriginalTitle;
         }
         if (target.poster == null || target.poster.isEmpty()) target.poster = fallback.poster;
         if (target.year == null || target.year.isEmpty()) target.year = fallback.year;
