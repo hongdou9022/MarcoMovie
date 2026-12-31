@@ -73,6 +73,50 @@ function checkCuts(shows, requested) {
   }
 }
 
+// Android accepts a bare air date when the complete directory proves one
+// ordinary issue. Never infer it from list position or a streaming preview.
+// Recheck that hint in the pinned matcher without issuing a second search.
+function confirmAirDate(shows, query, protocol) {
+  if (query.generated || query.movie || shows.some(s => Number.isInteger(s.auto))) return;
+  const date = /^(20\d\d)[-./年]?(\d\d)[-./月]?(\d\d)(?:日|期)?$/.exec(String(query.episode || "").trim());
+  if (!date) return;
+  const iso = date.slice(1).join("");
+  const issues = new Set(), eligible = new Map();
+  const key = title => title.normalize("NFKC")
+    .replace(/(?:\((?:19|20)\d\d\))?(?:【[^】]{1,24}】)?\s*from [a-z0-9_-]+$/i,"")
+    .replace(/\s+/g,"").toLowerCase();
+  const exact = /^(20\d\d)[-./年]?(\d\d)[-./月]?(\d\d)日?\s*第\s*(\d{1,4})\s*期(?:\s*[:：]\s*.+)?$/;
+  for (const show of shows) {
+    if (key(show.title) !== key(query.title) ||
+        (query.year && show.year && query.year !== show.year)) continue;
+    const sameDay = show.episodes.filter(ep =>
+      ep.title.normalize("NFKC").replace(/[-./年月\s]/g,"").includes(iso));
+    if (!sameDay.length) continue;
+    if (sameDay.length !== 1) return;
+    const match = exact.exec(sameDay[0].title.normalize("NFKC").trim());
+    if (!match || match.slice(1,4).join("") !== iso || !Number(match[4]) ||
+        /加更|抢[鲜先]|剪辑|沉浸|预告|花絮|纯享|精编|番外|偏移|上下篇/.test(sameDay[0].title)) return;
+    issues.add(Number(match[4]));
+    eligible.set(show, sameDay[0].url);
+  }
+  if (issues.size !== 1) return;
+  const hints = [...(query.hints || []), iso+"第"+[...issues][0]+"期"];
+  const animes = shows.map(s=>({source:s.source,animeTitle:s.title,year:s.year,
+    __episodes:s.episodes.map(ep=>({episodeTitle:ep.title,url:ep.url}))}));
+  const ctx = vm.createContext({input:JSON.stringify({...query,hints}), rows:JSON.stringify(animes)},
+    {codeGeneration:{strings:false,wasm:false},microtaskMode:"afterEvaluate"});
+  vm.runInContext(protocol,ctx,{timeout:100});
+  vm.runInContext('globalThis.OmniDanmakuEngine={search:()=>({success:true,animes:JSON.parse(rows)})};ctDanmu.begin(input)',ctx,{timeout:100});
+  const checked = JSON.parse(vm.runInContext("ctDanmu.take()",ctx,{timeout:100})).result?.shows;
+  if (!checked || checked.length !== shows.length) return;
+  for (const [i, show] of shows.entries()) {
+    const next = checked[i], index = next.auto;
+    if (eligible.has(show) && Number.isInteger(index) && show.source === next.source &&
+        next.title === show.title && next.episodes[index]?.url === eligible.get(show) &&
+        show.episodes[index]?.url === eligible.get(show)) show.auto = index;
+  }
+}
+
 async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
   const search=query.method==="search";
   const requestedCut=search ? cutMarkers(query.episode) : "";
@@ -86,7 +130,8 @@ async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
     if(timeout<=0) throw Error("deadline");
     return vm.runInContext(expr,runtime,{timeout});
   }
-  evaluate(source(dir,"protocol.js","870efdf15ab962fcdc1e39484689acbcb5e7442e1413e4c2c2ed22a7d5834f96"));
+  const protocol = source(dir,"protocol.js","870efdf15ab962fcdc1e39484689acbcb5e7442e1413e4c2c2ed22a7d5834f96");
+  evaluate(protocol);
   evaluate(source(dir,"engine.js","93ff55bf53865773c9d7487259cd0a870ac7a8583b5b4902ea40ed8aa7b4a374"));
   runtime.inputJson=JSON.stringify(query);
   evaluate("ctDanmu.begin(inputJson)");
@@ -127,7 +172,10 @@ async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
         emit({group});
       }
       if (chunk.result) {
-        if (chunk.result.shows) checkCuts(chunk.result.shows,requestedCut);
+        if (chunk.result.shows) {
+          try { confirmAirDate(chunk.result.shows,query,protocol); } catch (_) { /* keep manual catalogue */ }
+          checkCuts(chunk.result.shows,requestedCut);
+        }
         return {...chunk.result,pauses:chunk.pauses};
       }
       queue.push(...chunk.work);

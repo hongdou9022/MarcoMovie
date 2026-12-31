@@ -14,13 +14,17 @@ async function checkIssues() {
   const json = body => ({status:200, headers:{}, bodyText:JSON.stringify(body)});
   let runs = 0;
   async function search(episode, wanted, {
-    captions=3, reverse=false, first="", ...options
+    captions=3, reverse=false, first="", single="", finalOnly=false, ...options
   }={}) {
     const title = first ? "嫁金钗" : "后会友期";
     const labels = first ? Array.from({length:30}, (_, i) => i ? "第"+(i+1)+"集" : first) :
       ["第1期", "第2期", "第3期上", "第3期下"].map((name, i) =>
         name + ((i >= 2 || (captions & (1 << i))) ? ":样本" + i : ""));
     const dates = first ? [] : ["2026-10-22", "2026-10-22", "2026-10-29", "2026-10-29"];
+    if (single) {
+      labels.push(single);
+      dates.push("2026-12-25");
+    }
     const send = async request => {
       const u = new URL(request.url);
       if (u.hostname === "mobileso.bz.mgtv.com") {
@@ -45,13 +49,14 @@ async function checkIssues() {
     const tag = JSON.stringify({episode, first, captions, reverse, options});
     assert.ok(groups.length > 0, tag);
     for (const shows of [groups.flat(), result.shows]) {
+      const expected = finalOnly && shows !== result.shows ? null : wanted;
       assert.equal(shows.length, first ? 1 : 2, tag);
       const regular = shows.find(s => !s.title.includes("沉浸版"));
       const selected = shows.filter(s => Number.isInteger(s.auto));
-      assert.equal(selected.length, wanted == null ? 0 : 1, tag);
-      if (wanted != null) {
+      assert.equal(selected.length, expected == null ? 0 : 1, tag);
+      if (expected != null) {
         assert.equal(selected[0], regular, tag);
-        assert.ok(regular.episodes[regular.auto].url.endsWith("/317/"+(10+wanted)+".html"), tag);
+        assert.ok(regular.episodes[regular.auto].url.endsWith("/317/"+(10+expected)+".html"), tag);
       }
       // The engine may sort by issue. All original captions must still be
       // available for manual selection at the correct page.
@@ -86,6 +91,14 @@ async function checkIssues() {
       await search("20261022第1期", 0, {captions, reverse});
       await search("20261022第2期", 1, {captions, reverse});
     }
+  }
+  for (const reverse of [false, true]) {
+    await search("20261225", 4, {single:"第11期:冬日", finalOnly:true, reverse});
+    await search("20261225", 4, {single:"第11期", finalOnly:true, reverse});
+    await search("20261225", null, {single:"第11期上", reverse});
+    await search("20261225", null, {single:"第11期:剪辑版", reverse});
+    await search("20261225", null, {single:"第11期", hints:["20261225第9期"], reverse});
+    await search("20261225", null, {single:"第11期", generated:true, reverse});
   }
   await search("20261022", 1, {hints:["20261022第2期"]});
   await search("20261022", null, {hints:["20261022第1期", "20261022第2期"]});
