@@ -39,10 +39,12 @@ Future<void> verify(BuiltinJob job) async {
     }
     events.add(q['supplement'] == true ? 'supplement' : 'main');
     await for (final reply in job(q, token)) {
-      if (reply['group'] != null)
+      if (reply['group'] != null) {
         events.add("group:${reply['group'].single['auto']}");
-      if (reply['done'] != null)
+      }
+      if (reply['done'] != null) {
         events.add("done:${reply['done']['shows'].single['auto']}");
+      }
       yield reply;
     }
   });
