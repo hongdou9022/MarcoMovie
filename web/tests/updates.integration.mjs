@@ -246,7 +246,7 @@ try {
   assert.equal((await get()).status.state,"expired");
   assert.equal(await state(),"unavailable");
   await db.prepare("UPDATE client_updates SET expires_at=?").bind(first.expiresAt).run();
-  await save({enabled:false});
+  await save({enabled:false,allowPreview:false});
   assert.equal(await state(),"disabled");
   if (process.argv.includes("--browser")) {
     const { checkBrowser }=await import("./browser-updates.mjs");

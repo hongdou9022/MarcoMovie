@@ -180,17 +180,23 @@ export function deviceRequest(kind, query) {
   }
   return { platform, channel, abi, build: number("build", 2147483646), os: number("os", 999) };
 }
-export function matchUpdate(device, settings, signed) {
+export function selectRelease(device, settings, releases) {
   if (!settings.enabled) return { state: "disabled" };
-  if (!signed) return { state: "unavailable" };
+  if (!releases) return { state: "unavailable" };
   const preview = settings.allowPreview && device.channel === "preview";
-  const all = signed.doc.releases.filter(r => r.platform === device.platform && (r.channel === "stable" || preview));
+  const all = releases.filter(r => r.platform === device.platform && (r.channel === "stable" || preview));
   if (!all.length) return { state: "empty" };
   const newer = all.filter(r => r.build > device.build);
   if (!newer.length) return { state: "current" };
   const best = newer.filter(r => r.minOS <= device.os && Object.hasOwn(r.artifacts, device.abi))
     .sort((a,b) => b.build - a.build || (a.channel === "stable" ? -1 : 1))[0];
   if (!best) return { state: "incompatible" };
+  return { state: "available", release: best };
+}
+export function matchUpdate(device, settings, signed) {
+  const result = selectRelease(device, settings, signed?.doc.releases);
+  if (!result.release) return result;
+  const best = result.release;
   return {
     state: "available", repository: signed.doc.repository, channel: best.channel,
     proxies: settings.proxies.filter(p => p.enabled).map(p => p.url), manifest: signed.envelope,

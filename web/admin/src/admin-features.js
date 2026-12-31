@@ -8,6 +8,7 @@ export function adminFeatures(identity) {
     !Array.isArray(capabilities) && Object.hasOwn(capabilities, name) && capabilities[name] === true
   );
   return {
+    clientUpdates: supported("clientUpdates"),
     recycleBin: supported("recycleBin"),
     driveSettings: supported("driveSettings"),
     driveQr: supported("driveSettings") && supported("driveQr"),

@@ -397,7 +397,7 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 	s.driveQrRoutes(m)
 }
 func adminCapabilities() M {
-	return M{"recycleBin": true, "driveSettings": true, "driveQr": true, "sharedMetadata": true, "adminWebOnly": true}
+	return M{"clientUpdates": true, "recycleBin": true, "driveSettings": true, "driveQr": true, "sharedMetadata": true, "adminWebOnly": true}
 }
 func accountKind(k string) bool {
 	switch k {

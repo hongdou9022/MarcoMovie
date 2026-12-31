@@ -4,6 +4,7 @@ import {brand,icon,itemIcon} from "./icons.js";
 import {browserSession} from "./browser-session.js";
 import {adminFeatures} from "./admin-features.js";
 import {BackupPage} from "./backup-page.js";
+import {UpdatesPage} from "./updates-page.js";
 import {pinNames,pinText} from "../../shared/feed-names.mjs";
 import "./style.css";
 
@@ -15,6 +16,7 @@ const pages = {
  live:{name:"直播源",route:"custom-lines",desc:"管理手工添加和采集的公开播放列表。采集源跟随所属订阅更新。"},
  "recycle-bin":{name:"回收站",desc:"保留手动移除的点播线路和直播源，以及采集更新时移除的条目。可以还原到原位置，或改为手工维护。"},
  preview:{name:"订阅预览",desc:"按客户端接收的顺序查看当前账号已发布的线路。"},
+ updates:{name:"更新配置"},
  metadata:{name:"影视元数据",desc:"所有大会员统一沿用这里的影视资料、剧照与评分设置。Android 客户端登录或刷新网站订阅后生效。"},
  drives:{name:"网盘配置",desc:"凭证仅同步到当前大会员账号绑定的 Android 手机、平板和电视。其他账号无法获取，设备原有凭证不会上传。"},
  devices:{name:"设备与设置",desc:"管理登录设备、密码和客户端同步。"},
@@ -144,6 +146,7 @@ createApp({
     cleanup(()=>clearTimeout(timer));
   });
   function canOpen(id){
+    if(id==="updates")return isAdmin.value&&features.value.clientUpdates;
     if(id==="recycle-bin"&&!features.value.recycleBin||id==="drives"&&!features.value.driveSettings)return false;
     if(id==="drives"||id==="devices")return isVip.value;
     if(["users","jobs","backup","metadata","recycle-bin"].includes(id))return isAdmin.value;
@@ -154,7 +157,7 @@ createApp({
   }});
   async function req(path,...options){
     if(/^me\/(?:devices|settings|drive-settings)(?:[/?]|$)/.test(path)&&!isVip.value)throw Error("forbidden");
-    if(/^(?:me\/media-settings|admin\/recycle-bin)(?:[/?]|$)/.test(path)&&!isAdmin.value)throw Error("forbidden");
+    if(/^(?:me\/media-settings|admin\/(?:recycle-bin|updates))(?:[/?]|$)/.test(path)&&!isAdmin.value)throw Error("forbidden");
     return authenticator.request(path,...options);
   }
   let epoch=0,loadTicket=0,dialogOpener=null;
@@ -215,6 +218,7 @@ createApp({
   async function load({keepList=false}={}){
     if(!user.value||!canOpen(page.value))return;
     const ticket=++loadTicket,a=epoch,p=page.value;
+    if(p==="updates")return;
     if(p==="recycle-bin"){
       const result=await req("admin/recycle-bin");
       if(a===epoch&&ticket===loadTicket&&p===page.value)other.value=result;
@@ -1443,7 +1447,7 @@ createApp({
       h("div",{class:"brand-row"},[brand(),mobile.value?iconButton("close","关闭导航",()=>drawer.value.close()):null]),
       h("nav",{"aria-label":"工作台导航"},[
        h("p",{class:"nav-label"},"片源管理"),...categories.map(navItem),navItem("live"),navItem("preview"),navItem("recycle-bin"),
-       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("drives"),navItem("devices"),...(admin?[navItem("users"),navItem("backup"),navItem("jobs")]:[])
+       h("p",{class:"nav-label"},"系统"),navItem("metadata"),navItem("updates"),navItem("drives"),navItem("devices"),...(admin?[navItem("users"),navItem("backup"),navItem("jobs")]:[])
       ]),
       admin?h("div",{class:"sidebar-foot"},features.value.adminWebOnly?"客户端仅限大会员登录。":"自托管管理台"):button([h("i",{"aria-hidden":"true"}),"客户端同步"],async()=>{
         await choose("devices")();if(page.value==="devices")settingsTab.value="sync";
@@ -1530,7 +1534,7 @@ createApp({
        h("span",{class:"crumb"},["工作台",h("span","/"),h("b",p.name)]),
       h("div",{class:"top-controls"},[globalTheme(),account(admin)]),
      ]),
-     h("div",{class:"workspace"},[
+     h("div",{class:"workspace"},admin&&id==="updates"?[h(UpdatesPage,{request:req})]:[
        h("header",{class:"page-head"},[h("div",[
         h("div",{class:"page-title"},[h("h1",{title:description},p.name),count!==null?h("span",{class:"count"},count):null]),
         cat?null:h("p",{class:"lead"},description)

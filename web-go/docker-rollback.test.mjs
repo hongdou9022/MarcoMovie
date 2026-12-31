@@ -21,7 +21,7 @@ test('two distinct committed source trees, excluding local data even with the ol
   const {old, current} = sources(scratch(t));
   assert.equal(old.revision, previous);
   assert.notEqual(current.revision, previous);
-  for (const [src,n] of [[old,13],[current,17]]) {
+  for (const [src,n] of [[old,13],[current,18]]) {
     assert.equal(readdirSync(join(src.dir,'web/migrations')).length, n);
     for (const file of readdirSync(src.dir,{recursive:true, withFileTypes:true})) {
       assert.ok(file.isDirectory() || file.isFile());

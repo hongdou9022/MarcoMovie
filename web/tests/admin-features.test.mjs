@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { adminFeatures } from "../admin/src/admin-features.js";
 
-const all = { recycleBin: true, driveSettings: true, driveQr: true,
+const all = { clientUpdates: true, recycleBin: true, driveSettings: true, driveQr: true,
   sharedMetadata: true, adminWebOnly: true };
 const none = Object.fromEntries(Object.keys(all).map(name => [name, false]));
 const go = adminCapabilities => ({ adminApi: "go-v1", adminCapabilities });

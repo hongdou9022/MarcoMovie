@@ -2,6 +2,7 @@ import { h } from "vue";
 
 // Local SVGs keep both builds independent of icon fonts and remote assets.
 const paths = {
+  updates: "M12 22V2m-7 7 7-7 7 7",
   sites: "M4 3h16q2 0 2 2v14q0 2-2 2H4q-2 0-2-2V5q0-2 2-2Z M10 8l6 4-6 4Z",
   feeds: "M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5 M2 17l10 5 10-5",
   subscription_lines: "M15 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M8 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M22 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M6 15l4.5-6 M18 15l-4.5-6",

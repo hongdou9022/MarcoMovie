@@ -104,6 +104,8 @@ TV_DANMU_HOSTS = {
 # not suppress any of the private-value checks above the URL review below.
 # Public references are exact document URLs, not a general allowlist for a host.
 _REFERENCE_URLS = {
+    'web/admin/src/updates-page.js': {'https://gh-proxy.org/', 'https://ghfast.top/'},
+    'web/tests/browser-updates.mjs': {'https://cdn.example.org/cache'},
     # Reviewed download prefixes, never used for credentials or fetching the index.
     'docs/client-upgrade/update-contract.md': {'https://gh-proxy.org/', 'https://ghfast.top/'},
     'web/migrations/0016_client_updates.sql': {'https://gh-proxy.org/', 'https://ghfast.top/'},
