@@ -618,6 +618,7 @@ extension _WindowsShell on _AdaptiveShellState {
                 final entry = history[idx];
                 return _WinContinueWatchingCard(
                   entry: entry,
+                  caption: widget.storage.windowsLibrary?.episodeCaption(entry.episode),
                   posterUrl: _resolveHistoryPoster(entry),
                   isPrivate: _privateSessionUnlocked,
                   compact: compact,
@@ -974,8 +975,11 @@ extension _WindowsShell on _AdaptiveShellState {
     final showProgress = entry.duration > 0 && fraction > 0.01;
     final episodeTag = entry.episode.trim().isEmpty
         ? '第 ${entry.index + 1} 集'
-        : WindowsEpisodes.caption(entry.episode.trim());
-    final subtitle = iosHistoryCardSubtitle(entry);
+        : widget.storage.windowsLibrary?.episodeCaption(entry.episode.trim()) ??
+            WindowsEpisodes.caption(entry.episode.trim());
+    final subtitle = entry.complete
+        ? '$episodeTag · 已看完'
+        : entry.position > 0 ? '$episodeTag · 看到 ${iosHistoryFormatClock(entry.position)}' : episodeTag;
 
     Future<void> openContextMenu(TapDownDetails details) async {
       final overlay =
@@ -4727,6 +4731,7 @@ class _WindowsMediaCacheAndRuntimeSectionState
 /// and warm champagne-gold watch progress rail.
 class _WinContinueWatchingCard extends StatefulWidget {
   final WatchHistoryEntry entry;
+  final String? caption;
   final String posterUrl;
   final bool isPrivate;
   final bool compact;
@@ -4734,6 +4739,7 @@ class _WinContinueWatchingCard extends StatefulWidget {
 
   const _WinContinueWatchingCard({
     required this.entry,
+    this.caption,
     required this.posterUrl,
     required this.isPrivate,
     this.compact = false,
@@ -4855,7 +4861,7 @@ class _WinContinueWatchingCardState extends State<_WinContinueWatchingCard> {
                           bottom: 9,
                           right: 9,
                           child: Text(
-                            WindowsEpisodes.caption(e.episode.trim()),
+                            widget.caption ?? WindowsEpisodes.caption(e.episode.trim()),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(

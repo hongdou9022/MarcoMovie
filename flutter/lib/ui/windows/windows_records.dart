@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../../core/cloudtv_windows.dart';
 import '../../core/storage_service.dart';
 import '../../core/windows_library.dart';
-import '../../core/windows_routes.dart';
 import 'windows_sources.dart';
 
 class WindowsRecords extends StatefulWidget {
@@ -55,7 +54,7 @@ class _RecordsState extends State<WindowsRecords> {
                                 final p = items[i];
                                 final int time = p['positionMs'] ~/ 1000;
                                 final label =
-                                    '${p['editionId']} · ${WindowsEpisodes.caption(p['episodeId'])}';
+                                    '${p['editionId']} · ${library.episodeCaption(p['episodeId'])}';
                                 return ListTile(
                                     title: Text(p['title']),
                                     subtitle: Text(
@@ -223,7 +222,7 @@ class _RecordsState extends State<WindowsRecords> {
                               'remove' => '移除观看记录',
                               'clearEpisode' => '清除本集进度',
                               'binding' => '管理来源',
-                              _ => WindowsEpisodes.caption(conflict['row']['episode'])
+                              _ => library.episodeCaption(conflict['row']['episode'])
                             }}'),
                             Text(library.describeConflict(conflict)),
                             Wrap(spacing: 8, children: [

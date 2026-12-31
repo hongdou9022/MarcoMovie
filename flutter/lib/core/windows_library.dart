@@ -71,6 +71,12 @@ class WindowsLibrary extends ChangeNotifier {
   WindowsPlaybackStart? _playback;
   final _observations = <String, int>{};
   final _sessions = <String, String>{};
+  // Only canonical date captions are retained for opaque phone IDs. This
+  // account-local display cache is never used to authorize an episode jump.
+  final _dateCaptions = <String, String>{};
+  String episodeCaption(String id) =>
+      WindowsEpisodes.caption(_dateCaptions[id] ?? id);
+
   final _scheduleEdits = <String, dynamic>{};
   bool get scheduleDirty => _scheduleEdits.isNotEmpty;
   final shows = <String, Json>{};
@@ -105,6 +111,7 @@ class WindowsLibrary extends ChangeNotifier {
         'rows': Map.of(rows),
         'pending': {for (final e in pending.entries) e.key: Map.of(e.value)},
         'samples': Map.of(samples),
+        'dateCaptions': Map.of(_dateCaptions),
         'flight': flight,
         'shows': Map.of(shows),
         'edits': Map.of(_scheduleEdits)
@@ -119,6 +126,18 @@ class WindowsLibrary extends ChangeNotifier {
     rows = Map<String, Json>.from(data['rows']);
     pending.addAll(Map<String, Json>.from(data['pending']));
     samples.addAll(Map<String, Json>.from(data['samples']));
+    if (data['dateCaptions'] case final Map captions) {
+      for (final item in captions.entries.take(256)) {
+        final id = item.key, value = item.value;
+        if (id is String &&
+            WindowsEpisodes.isOpaque(id) &&
+            value is String &&
+            value.startsWith('d') &&
+            WindowsEpisodeMap.tag(value) == value) {
+          _dateCaptions[id] = value;
+        }
+      }
+    }
     flight = data['flight'];
     shows.addAll(Map<String, Json>.from(data['shows']));
     _scheduleEdits.addAll(data['edits']);
@@ -426,6 +445,20 @@ class WindowsLibrary extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final tag = WindowsEpisodeMap.tag(h.episode);
+    if (tag != null && tag.startsWith('d')) {
+      final id = WindowsEpisodes.localId(h.id, h.episode, h.index);
+      final source = match.singleOrNull;
+      if (schema == 1 ||
+          source != null &&
+              _progress.containsKey(
+                  jsonEncode([source['mediaId'], source['editionId'], id]))) {
+        if (_dateCaptions.length >= 256 && !_dateCaptions.containsKey(id)) {
+          _dateCaptions.remove(_dateCaptions.keys.first);
+        }
+        _dateCaptions[id] = tag;
+      }
+    }
     final first = _playing != target || _playback != playback;
     _playing = target;
     _playback = playback;
@@ -572,11 +605,17 @@ class WindowsLibrary extends ChangeNotifier {
           start ~/ 1000 == serverMs ~/ 1000 &&
           h.position ~/ 1000 == serverMs ~/ 1000 &&
           serverMs >= start;
+      final duration = remote['durationMs'];
+      final sameLength = h.duration <= 0 ||
+          duration == h.duration ||
+          duration is int &&
+              duration > 0 &&
+              (duration - h.duration).abs() < 1000;
       if ((!resumeJitter && serverMs != h.position) ||
           (remote['completed'] == true) != completePlayback(h) ||
           remote['sourceId'] != null &&
               remote['sourceId'] != source['sourceId'] ||
-          h.duration > 0 && remote['durationMs'] != h.duration ||
+          !sameLength ||
           _promote(row, old, remote, source, _rev('history', media),
               _rev('progress', remote['progressId']))) {
         continue;
@@ -1137,6 +1176,16 @@ class WindowsLibrary extends ChangeNotifier {
     final last = batch['operations'].last;
     final transition =
         last['intent'] == 'takeover' || last['type'] == 'progress.restart';
+    // A replayed pre-upgrade tick or history-only promotion can acknowledge
+    // a sequence without publishing a progress row. Do not reuse that number.
+    if (last['intent'] == 'tick') {
+      final coord = _coord(last);
+      final current = _progress[coord];
+      if (current?['playSessionId'] == last['playSessionId'] &&
+          (current?['sessionSeq'] ?? 0) < last['sessionSeq']) {
+        _sessions.remove(coord);
+      }
+    }
     if (edit?['stamp'] == f['stamp'] && !transition) {
       pending.remove(f['target']);
       if (edit!['kind'] == 'clearEpisode') _sessions.remove(edit['key']);
@@ -1229,7 +1278,8 @@ class WindowsLibrary extends ChangeNotifier {
           if (e.status != 409 && e.status != 400) rethrow;
           // A newer local sample may have replaced the rejected operation.
           // Re-evaluate that edit against the pull instead of marking it stale.
-          if (pending[edit['target']]?['stamp'] == edit['stamp']) {
+          final rejectedStamp = flight?['stamp'] ?? edit['stamp'];
+          if (pending[edit['target']]?['stamp'] == rejectedStamp) {
             edit['conflict'] = e.code;
           }
           flight = null;

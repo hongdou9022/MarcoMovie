@@ -452,7 +452,7 @@ extension _WindowsDetail on _DetailScreenState {
         if (bookmark != null) ...[
           const SizedBox(height: 10),
           Text(
-            '${WindowsEpisodes.caption(bookmark.episode)} · 已看 ${_formatBookmarkTime(bookmark.position)}',
+            '${widget.storage.windowsLibrary?.episodeCaption(bookmark.episode) ?? WindowsEpisodes.caption(bookmark.episode)} · 已看 ${_formatBookmarkTime(bookmark.position)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(

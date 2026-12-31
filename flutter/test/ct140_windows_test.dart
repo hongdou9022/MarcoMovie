@@ -76,6 +76,10 @@ void main() {
   test(
       'CT140 a normal resume in the same displayed second is not another write or takeover',
       () async {
+    final drift = fixture();
+    await drift.record(h(33235, episode: '20261225', duration: 300056),
+        event: true, playback: WindowsPlaybackStart(drift, 33001));
+    expect(drift.pending, isEmpty);
     for (final id in [legacy, 'd20261225', 'ep-3']) {
       final lib = fixture(episode: id);
       final label = id == 'ep-3' ? '第03集' : '20261225';
@@ -99,6 +103,7 @@ void main() {
     final next = WindowsLibrary(profile(), (d) async {}, () {})..restore(saved);
     expect(next.conflicts, isEmpty);
     expect(next.samples, isEmpty);
+    expect(next.episodeCaption(legacy), '20261225');
     expect(next.history.single.position, 33001);
     expect(next.disputed(next.history.single), isFalse);
     await next.record(h(36000, episode: '20261225'), event: true);
