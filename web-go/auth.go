@@ -77,6 +77,9 @@ func session(c *C) M {
 	if u == nil || (u["device_id"] != nil) != (bearer != "") {
 		fail(401, "unauthenticated")
 	}
+	if owner := c.R.Header.Get("X-CloudTV-Account"); bearer == "" && owner != "" && owner != u["id"] {
+		fail(409, "account_changed")
+	}
 	if bearer == "" && c.R.Method != "GET" && c.R.Method != "HEAD" {
 		if !accountOrigin(c) || !constant(digest(c.R.Header.Get("X-CSRF-Token")), str(u["csrf_hash"])) {
 			fail(403, "csrf")
@@ -84,6 +87,33 @@ func session(c *C) M {
 	}
 	return u
 }
+func accountPasswordUser(c *C, b M, switching bool) M {
+	bad := func() {
+		if switching {
+			fail(403, "bad_credentials")
+		}
+		fail(401, "unauthenticated")
+	}
+	name := textField(b["username"], 80)
+	raw, ok := b["password"].(string)
+	if !ok || accountLength(raw) > 256 {
+		bad()
+	}
+	u := one(c.DB, "SELECT * FROM users WHERE username=?", name)
+	expected := "pbkdf2-sha256$100000$" + strings.Repeat("0", 64) + "$" + strings.Repeat("0", 64)
+	if u != nil {
+		expected = str(u["password_hash"])
+	}
+	parts := strings.Split(expected, "$")
+	if len(parts) != 4 {
+		bad()
+	}
+	if !constant(accountPassword(raw, parts[2]), expected) || u == nil || num(u["enabled"]) == 0 {
+		bad()
+	}
+	return u
+}
+
 func (s *Server) accountRoutes(m *http.ServeMux) {
 	s.handle(m, "GET /api/v2/bootstrap/status", func(c *C) any {
 		r := one(c.DB, "SELECT EXISTS(SELECT 1 FROM bootstrap) OR EXISTS(SELECT 1 FROM users WHERE role='admin') AS initialized")
@@ -121,28 +151,12 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 		if !native && !accountOrigin(c) {
 			fail(403, "csrf")
 		}
-		name := textField(b["username"], 80)
-		raw, ok := b["password"].(string)
-		if !ok || accountLength(raw) > 256 {
-			fail(401, "unauthenticated")
-		}
-		u := one(c.DB, "SELECT * FROM users WHERE username=?", name)
-		expected := "pbkdf2-sha256$100000$" + strings.Repeat("0", 64) + "$" + strings.Repeat("0", 64)
-		if u != nil {
-			expected = str(u["password_hash"])
-		}
-		parts := strings.Split(expected, "$")
-		if len(parts) != 4 {
-			fail(401, "unauthenticated")
-		}
-		if !constant(accountPassword(raw, parts[2]), expected) || u == nil || num(u["enabled"]) == 0 {
-			fail(401, "unauthenticated")
-		}
+		u := accountPasswordUser(c, b, false)
 		var did any
 		a, r, csrf := token(), token(), token()
 		transaction(c.DB, func(tx *sql.Tx) {
 			// Recheck the account version and password while writing the session.
-			live := one(tx, "SELECT id FROM users WHERE id=? AND enabled=1 AND session_version=? AND password_hash=?", u["id"], u["session_version"], expected)
+			live := one(tx, "SELECT id FROM users WHERE id=? AND enabled=1 AND session_version=? AND password_hash=?", u["id"], u["session_version"], u["password_hash"])
 			if live == nil {
 				fail(401, "unauthenticated")
 			}
@@ -164,11 +178,15 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 			}
 			exec(tx, "INSERT INTO sessions(id,user_id,device_id,family,version,access_hash,refresh_hash,csrf_hash,access_until,refresh_until,revoked) VALUES(?,?,?,?,?,?,?,?,?,?,0)", id(), u["id"], did, id(), u["session_version"], digest(a), digest(r), digest(csrf), now()+900000, now()+30*86400000)
 		})
+		if !native {
+			forgetAccounts(c, "")
+		}
 		out := accountCredentials(c, a, r, csrf, !native)
 		out["user"] = M{"adminApi": "go-v1", "adminCapabilities": adminCapabilities(), "id": u["id"], "username": u["username"], "role": u["role"]}
 		out["deviceId"] = did
 		return out
 	})
+	s.handle(m, "POST /api/v2/auth/switch", switchAccount)
 	s.handle(m, "POST /api/v2/auth/refresh", func(c *C) any {
 		accountRate(c, "refresh", accountIP(c), 20)
 		browser := false
@@ -188,6 +206,9 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 		v := one(c.DB, "SELECT s.*,u.enabled,u.role,u.session_version,d.revoked AS device_revoked,d.user_id AS device_owner FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN devices d ON d.id=s.device_id WHERE refresh_hash=?", digest(t))
 		if v == nil || (v["device_id"] == nil) != browser || (v["device_id"] != nil && (v["role"] != "vip" || v["device_owner"] != v["user_id"])) {
 			fail(401, "unauthenticated")
+		}
+		if owner := c.R.Header.Get("X-CloudTV-Account"); browser && owner != "" && owner != v["user_id"] {
+			fail(409, "account_changed")
 		}
 		if num(v["revoked"]) != 0 {
 			exec(c.DB, "UPDATE sessions SET revoked=1 WHERE family=?", v["family"])
@@ -222,6 +243,9 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 	})
 	s.handle(m, "POST /api/v2/auth/logout", func(c *C) any {
 		exec(c.DB, "UPDATE sessions SET revoked=1 WHERE family=?", c.Actor["family"])
+		if c.Actor["device_id"] == nil {
+			forgetAccounts(c, str(c.Actor["family"]))
+		}
 		for _, name := range []string{accessCookie, refreshCookie} {
 			http.SetCookie(c.W, &http.Cookie{Name: name, Value: "", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 		}
@@ -248,6 +272,9 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 			exec(tx, "DELETE FROM feed_tokens WHERE user_id=?", uid)
 			audit(tx, str(uid), "password_changed", str(uid))
 		})
+		if c.Actor["device_id"] == nil {
+			forgetAccounts(c, str(c.Actor["family"]))
+		}
 		return M{"requiresLogin": true}
 	})
 	s.handle(m, "GET /api/v2/admin/users", func(c *C) any {

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { switchAccount, forgetAccounts } from "./web-accounts";
 import { kinds } from "./domain.mjs";
 import { tvLoginPublicRoutes, tvLoginApproveRoutes } from "./tv-login";
 import {
@@ -52,6 +53,19 @@ async function newHash(p: unknown) {
   if (typeof p !== "string" || p.length < 7 || p.length > 256)
     fail(400, "password_policy");
   return password(p, token());
+}
+async function passwordUser(c: C, b: Record<string, unknown>, switching = false) {
+  const name = textField(b.username, 80);
+  if (typeof b.password !== "string" || b.password.length > 256)
+    fail(switching ? 403 : 401, switching ? "bad_credentials" : "unauthenticated");
+  const u = await one(c.env, "SELECT * FROM users WHERE username=?", name);
+  const expected =
+    u?.password_hash ||
+    "pbkdf2-sha256$100000$" + "0".repeat(64) + "$" + "0".repeat(64);
+  const computed = await password(b.password, expected.split("$")[2]);
+  if (!(await constant(computed, expected)) || !u?.enabled)
+    fail(switching ? 403 : 401, switching ? "bad_credentials" : "unauthenticated");
+  return u;
 }
 const cookie = "__Host-ct-session",
   rcookie = "__Host-ct-refresh";
@@ -106,6 +120,8 @@ export async function session(c: C) {
     now(),
   );
   if (!u || (u.device_id !== null) !== native) fail(401, "unauthenticated");
+  if (!native && c.req.header("X-CloudTV-Account") && c.req.header("X-CloudTV-Account") !== u.id)
+    fail(409, "account_changed");
   if (!native && !["GET", "HEAD"].includes(c.req.method)) {
     if (
       !sameOrigin(c) ||
@@ -167,16 +183,7 @@ export function authRoutes(app: Hono<AppEnv>) {
     const b = await json(c);
     const web = b.clientKind === undefined;
     if (web && !sameOrigin(c)) fail(403, "csrf");
-    const name = textField(b.username, 80);
-    if (typeof b.password !== "string" || b.password.length > 256)
-      fail(401, "unauthenticated");
-    const u = await one(c.env, "SELECT * FROM users WHERE username=?", name);
-    const expected =
-      u?.password_hash ||
-      "pbkdf2-sha256$100000$" + "0".repeat(64) + "$" + "0".repeat(64);
-    const computed = await password(b.password, expected.split("$")[2]);
-    if (!(await constant(computed, expected)) || !u?.enabled)
-      fail(401, "unauthenticated");
+    const u = await passwordUser(c, b);
     let did = null;
     if (!web) {
       if (u.role !== "vip") fail(403, "vip_required");
@@ -218,6 +225,7 @@ export function authRoutes(app: Hono<AppEnv>) {
       now() + 900000,
       now() + 30 * 86400000,
     ).run();
+    if (web) await forgetAccounts(c);
     return c.json({
       ...credentials(c, access, refresh, csrf, web),
       user: { id: u.id, username: u.username, role: u.role },
@@ -238,6 +246,8 @@ export function authRoutes(app: Hono<AppEnv>) {
     if (!s || (s.device_id === null) !== Boolean(browser) ||
         (s.device_id !== null && (s.role !== "vip" || s.device_owner !== s.user_id)))
       fail(401, "unauthenticated");
+    if (browser && c.req.header("X-CloudTV-Account") && c.req.header("X-CloudTV-Account") !== s.user_id)
+      fail(409, "account_changed");
     if (s.revoked) {
       await sql(
         c.env,
@@ -299,6 +309,21 @@ export function authRoutes(app: Hono<AppEnv>) {
     await next();
   });
   tvLoginApproveRoutes(app);
+  app.post("/api/v2/auth/switch", async (c) => {
+    if (actor(c).device_id !== null) fail(403, "forbidden");
+    const b = await json(c);
+    if ("clientKind" in b) fail(400, "invalid");
+    const direct = "id" in b;
+    if (direct && Object.keys(b).length !== 1) fail(400, "invalid");
+    await rate(c, direct ? "switch" : "login");
+    const auth = await switchAccount(c, getCookie(c, rcookie), direct
+      ? { id: textField(b.id) }
+      : await passwordUser(c, b, true));
+    return c.json({
+      ...credentials(c, auth.access, auth.refresh, auth.csrf, true),
+      user: auth.user,
+    });
+  });
   app.post("/api/v2/me/password", async (c) => {
     const a = actor(c),
       b = await json(c),
@@ -332,6 +357,7 @@ export function authRoutes(app: Hono<AppEnv>) {
         audit(c.env, a.id, "password_changed", a.id),
       ]);
     if (!ret[0].meta.changes) fail(409, "conflict");
+    if (a.device_id === null) await forgetAccounts(c, a.family);
     return c.json({ requiresLogin: true });
   });
   app.get("/api/v2/me", async (c) => {
@@ -352,6 +378,7 @@ export function authRoutes(app: Hono<AppEnv>) {
       "UPDATE sessions SET revoked=1 WHERE family=?",
       actor(c).family,
     ).run();
+    if (actor(c).device_id === null) await forgetAccounts(c, actor(c).family);
     for (const k of [cookie, rcookie])
       deleteCookie(c, k, { path: "/", secure: true });
     return c.json({ ok: true });

@@ -191,8 +191,10 @@ createApp({
   }
   function clearTable(){picked.value=[];query.value="";status.value="";source.value="";tag.value="";descending.value=false}
   function resetSession(){
-   epoch++;loadTicket++;pendingRows.clear();user.value=null;closeModal(true);catalog.value={items:[],categories:{},global:{}}; other.value=[];sub.value={};tags.value=[];profile.value=null;auth.password=auth.confirm=auth.install="";clearTable();
-   notice.value="";for(const k of Object.keys(feedRuns))delete feedRuns[k];
+   epoch++;loadTicket++;pendingRows.clear();rowQueue=Promise.resolve();
+   running=loading.value=busy.value=modalBusy.value=false;
+   user.value=null;closeModal(true);catalog.value={items:[],categories:{},global:{}}; other.value=[];sub.value={};tags.value=[];profile.value=null;auth.password=auth.confirm=auth.install="";clearTable();
+   error.value=auth.name=notice.value="";for(const k of Object.keys(feedRuns))delete feedRuns[k];
    page.value="sites";settingsTab.value="devices";snapshot.value=null;rawView.value=false;
   }
   async function publicApi(path,options={}){
@@ -263,6 +265,8 @@ createApp({
       .replace(/^qr_invalid\b/,"扫码授权无效，请重新获取二维码。")
       .replace(/^invalid_drive_credential\b/,"请按网盘要求提供 10 至 8192 个可打印 ASCII 字符的单行凭证。请勿填写账号或密码。")
       .replace(/^invalid_live\b/,"请检查直播源名称与网址。使用公开 HTTP(S) 地址，去掉账号、查询参数和片段")
+      .replace(/^same_account\b/,"这就是当前账号，请选择其他账号")
+      .replace(/^rate_limited\b/,"操作过于频繁，请稍后重试")
       .replace(/^bad_credentials\b/,"用户名或密码不正确")
       .replace(/^password_policy\b/,"密码应为 "+newPasswordMinLength+"–256 个字符")
       .replace(/^forbidden\b/,"没有权限执行此操作")
@@ -305,7 +309,7 @@ createApp({
       error.value="";notice.value="";
       await fn();
     }catch(e){if(t===epoch)error.value=friendly(e)}
-    finally{running=false;if(!quiet)busy.value=false}
+    finally{if(t===epoch){running=false;if(!quiet)busy.value=false}}
   };
   const change=(save,message)=>async()=>{
     const account=epoch;
@@ -323,7 +327,8 @@ createApp({
       let result=await publicApi("bootstrap/status");
       initialized.value=result.initialized??true;
     }catch{initialized.value=true}
-    if(initialized.value)try{user.value=await authenticator.startup();await load()}catch{if(user.value)error.value="暂时无法读取目录，请刷新重试。"}
+    const account=epoch;
+    if(initialized.value)try{user.value=await authenticator.startup();await load()}catch{if(account===epoch&&user.value)error.value="暂时无法读取目录，请刷新重试。"}
     loading.value=false;
   }
   onMounted(startup);
@@ -364,7 +369,7 @@ createApp({
       if(account===epoch)error.value=friendly(Error("conflict"));
     }catch{
       if(account===epoch)error.value="配置已在其他设备更新，暂时无法读取最新设置。请重新加载。";
-    }finally{busy.value=false}
+    }finally{if(account===epoch)busy.value=false}
   }
   async function submitModal(e){
     e?.preventDefault();
@@ -377,7 +382,7 @@ createApp({
       modalError.value=friendly(e);m.onError?.(e);
       if(/^conflict|^catalog_changed/.test(e.message))await load({keepList:true}).catch(()=>{});
     }
-    finally{modalBusy.value=false}
+    finally{if(t===epoch)modalBusy.value=false}
   }
   function drawModal(){
     const m=modal.value;
@@ -1389,10 +1394,13 @@ createApp({
   }
   async function login(e){
    e.preventDefault();return run(async()=>{
+    const credentials={username:auth.name.trim(),password:auth.password};
+    auth.password="";
     try{
-      const r=await req("auth/login","POST",{username:auth.name.trim(),password:auth.password});
-      user.value=r.user;page.value="sites";clearTable();await load();
-    }finally{auth.password=""}
+      const r=await req("auth/login","POST",credentials);
+      user.value=r.user;
+    }finally{credentials.password=""}
+    page.value="sites";clearTable();await load();
    })();
   }
   async function bootstrapAdmin(e){
@@ -1450,12 +1458,68 @@ createApp({
    return mobile.value?h("dialog",{ref:drawer,class:"drawer","aria-label":"导航",
      onClick:e=>{if(e.target===drawer.value)drawer.value.close()}},[content]):content;
   }
+  function switchDialog(){
+    const recent=authenticator.recent(),entering=ref(false),name=ref(""),password=shallowRef(null);
+    const clear=()=>{if(password.value)password.value.value=""};
+    let selected=null;
+    function showCredentials(entry){
+      selected=null;name.value=entry?.username||"";entering.value=true;
+      nextTick(()=>dialog.value?.querySelector(entry?'input[type=password]':'input[name=username]')?.focus());
+    }
+    async function swap(){
+      const entry=selected;
+      selected=null;
+      const body=entry?{id:entry.id}:{username:name.value.trim(),password:password.value?.value||""};
+      clear();
+      let result;
+      try{
+        result=await req("auth/switch","POST",body);
+      }catch(e){
+        if(entry&&/^login_required\b/.test(e.message)){
+          showCredentials(entry);
+          throw Error("该账号需要重新登录，请输入密码。");
+        }
+        if(/^not_found\b/.test(e.message))throw Error("当前服务不支持快捷切换，请退出后重新登录。");
+        if(/^login_required\b/.test(e.message))throw Error("登录状态已变化，请刷新后再试。");
+        throw e;
+      }finally{if(!entry)body.password=""}
+      resetSession();
+      busy.value=true;user.value=result.user;
+      const account=epoch;
+      window.scrollTo(0,0);
+      try{await load()}
+      catch{if(account===epoch)error.value="已切换账号，暂时无法读取目录，请刷新重试。"}
+      finally{if(account===epoch)busy.value=false}
+    }
+    return openModal("切换账号",()=>[
+      h("p",{class:"lead account-line"},["当前账号 ",h("b",user.value.username)," · ",isAdmin.value?"管理员":"大会员"]),
+      entering.value?[
+        label("用户名",input(name.value,v=>name.value=v,{name:"username",required:true,maxLength:80,autocomplete:"off",disabled:modalBusy.value})),
+        label("密码",h("input",{type:"password",ref:password,required:true,maxLength:256,autocomplete:"off",disabled:modalBusy.value})),
+      ]:recent.length?h("div",{class:"account-list"},[
+          h("small","本机近期账号"),
+          ...recent.map(entry=>button([
+            h("span",{class:"avatar","aria-hidden":"true"},Array.from(entry.username)[0].toUpperCase()),
+            h("b",entry.username),h("span","切换")
+          ],()=>{selected=entry;void submitModal()},{key:entry.id,disabled:modalBusy.value,"data-action":"switch-recent"}))
+        ]):null,
+      h("small","本浏览器最多保留 4 个近期账号，登录过期后需重新验证。共用设备请退出登录，清除切换记录。")
+    ],swap,{
+      sensitive:true,cleanup:clear,
+      extra:()=>entering.value&&recent.length?button("返回列表",()=>{
+        clear();entering.value=false;modalError.value="";
+      },{disabled:modalBusy.value,class:"quiet"}):null,
+      confirmControl:()=>entering.value?null:action("plus","登录另一个账号",()=>showCredentials(),{class:"primary",disabled:modalBusy.value}),
+      confirm:"登录并切换"
+    });
+  }
   function account(admin){
     const name=user.value.username||"CloudTV",role=admin?"管理员":"大会员";
     return h(ActionMenu,{label:"账户菜单",trigger:[
       h("span",{class:"avatar","aria-hidden":"true"},Array.from(name)[0].toUpperCase()),h("b",role),icon("down",16)
     ]},()=>[
       h("strong",name),systemTheme(),
+      action("users","切换账号",run(switchDialog,{quiet:true}),{...busyLock(),"data-action":"switch-account"}),
       action("logout","退出登录",run(async()=>{if(modal.value?.sensitive)closeModal();await req("auth/logout","POST",{});resetSession()}),{...busyLock()})
     ]);
   }
@@ -1464,7 +1528,7 @@ createApp({
    const description=!features.value.sharedMetadata&&id==="metadata"?"自托管版仅为当前账号设置影视资料、剧照与评分。":
      !features.value.adminWebOnly&&id==="users"?"管理大会员账号、重置密码或删除账号。":p.desc;
    const count=cat||id==="live"?catalog.value.items.filter(i=>id==="live"?i.live:i.category===id).length:null;
-   return h("div",{class:"shell"},[
+   return h("div",{class:"shell",key:epoch},[
     sidebar(admin),
     h("main",{class:"main"},[
      h("header",{class:"topbar"},[
