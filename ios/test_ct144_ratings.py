@@ -46,6 +46,14 @@ class RatingTests(unittest.TestCase):
             model = (CORE / "Models/MarcoModels.swift").read_text(encoding="utf-8")
             media = model[model.index("public struct ExternalSubtitleTrack:"):model.index("public struct SourceVerificationChallenge:")]
             media += model[model.index("public struct CmsVideo:"):model.index("public struct CmsListing:")]
+            parser = (CORE / "Parser/CmsParser.swift").read_text(encoding="utf-8")
+            client = (CORE / "Network/CmsClient.swift").read_text(encoding="utf-8")
+            media += "enum CmsParser {\n" + parser[
+                parser.index("    public static func isBrokenPosterUrl("):parser.index("    public static func upgradePosterUrlToHd(")
+            ] + "}\n"
+            media += "struct CmsClient {\n" + client[
+                client.index("    func mergeVideoFallback("):client.index("    private func appendQuery(", client.index("    func mergeVideoFallback("))
+            ] + "}\n"
             scraper = (SERVICES / "EpisodeScraperService.swift").read_text(encoding="utf-8")
             media += "enum SeriesScraperService {\n" + scraper[
                 scraper.index("    public static func parseChineseInt("):scraper.index("    public static func normalizeWorkCoreTitle(")

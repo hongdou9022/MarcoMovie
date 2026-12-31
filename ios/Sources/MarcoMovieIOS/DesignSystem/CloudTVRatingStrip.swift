@@ -9,12 +9,7 @@ final class CloudTVRatingStrip: UIButton {
         let owner: String?
         let site: String
         let id: String
-        let title: String
-        let year: String
-        let categories: [String]
-        let multiple: Bool
-        let tmdbID: String
-        let imdbID: String
+        let media: CloudTVRatingInput
         let fallback: CloudTVRatings
     }
 
@@ -87,12 +82,10 @@ final class CloudTVRatingStrip: UIButton {
             video.ratingCategory = match.isTv ? "tv" : "movie"
             video.ratingTMDBID = match.source.lowercased() == "tmdb" ? match.subjectId : ""
             video.ratingIMDBID = ""
+            video.ratingOriginalTitle = ""
         }
         let meta = "\(video.remarks) \(video.description)"
-        let next = Input(owner: scope.owner, site: key, id: video.id, title: video.title, year: video.year,
-                         categories: [video.ratingCategory, video.mediaCategory, video.tag],
-                         multiple: video.lines.contains { $0.episodes.count > 1 },
-                         tmdbID: video.ratingTMDBID, imdbID: video.ratingIMDBID,
+        let next = Input(owner: scope.owner, site: key, id: video.id, media: CloudTVRatingInput(video: video),
                          fallback: CloudTVRatings(tmdb: video.tmdbScore ?? MediaBadges.extractTmdbScore(from: meta),
                                                   rotten: video.rtScore ?? MediaBadges.extractRtScore(from: meta)))
         if input == next, revision == scope.ratingRevision { return }
@@ -114,13 +107,10 @@ final class CloudTVRatingStrip: UIButton {
         if profile.ratings?["tmdb"] == false { fallback.tmdb = nil }
         if profile.ratings?["rotten"] == false { fallback.rotten = nil }
         show(fallback)
-        guard window != nil,
-              let query = CloudTVRatingQuery(title: input.title, year: input.year, categories: input.categories,
-                                             multipleEpisodes: input.multiple, tmdbID: input.tmdbID,
-                                             imdbID: input.imdbID) else { return }
+        guard window != nil else { return }
         let original = fallback
         work = Task { [weak self, service] in
-            guard var scores = await service.ratings(for: query, revision: epoch),
+            guard var scores = await service.ratings(for: input.media, revision: epoch),
                   !Task.isCancelled, let self, self.input == input, self.window != nil,
                   self.scope.ratingRevision == epoch, !self.privateSpaceActive() else { return }
             scores.tmdb = scores.tmdb ?? original.tmdb

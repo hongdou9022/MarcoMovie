@@ -5,6 +5,37 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// Small, transient snapshot. Title normalization and transliteration run on the rating actor.
+public struct CloudTVRatingInput: Equatable, Sendable {
+    let title: String
+    let year: String
+    let categories: [String]
+    let multiple: Bool
+    let tmdbID: String
+    let imdbID: String
+    let original: String
+
+    public init(video: CmsVideo) {
+        title = video.title
+        year = video.year
+        categories = [video.ratingCategory, video.mediaCategory, video.tag]
+        multiple = video.lines.contains { $0.episodes.count > 1 }
+        tmdbID = video.ratingTMDBID
+        imdbID = video.ratingIMDBID
+        original = video.ratingOriginalTitle
+    }
+
+    // Some sources use vod_en for slugs, paths or credentials. Do not truncate or decode it.
+    static func titleHint(_ raw: String) -> String? {
+        guard (2...80).contains(raw.utf8.count),
+              raw.range(of: #"^[A-Z][a-z]{1,23}(?:[ '-][A-Za-z][a-z]{0,23}){0,10}\z"#,
+                        options: .regularExpression) != nil,
+              raw.range(of: #"(?i)token|cookie|secret|passw|passwd|auth|bearer|api.?key|session|private|https?|www|signature|access.?key"#,
+                        options: .regularExpression) == nil else { return nil }
+        return raw
+    }
+}
+
 /// The CMS namespace (vod_id) is unrelated to either provider's namespace.
 public struct CloudTVRatingQuery: Hashable, Sendable {
     enum Kind: String, Sendable {
@@ -25,6 +56,26 @@ public struct CloudTVRatingQuery: Hashable, Sendable {
     let kind: Kind?
     let tmdbID: String?
     let imdbID: String?
+    private(set) var original: String?
+
+    init?(_ input: CloudTVRatingInput) {
+        self.init(title: input.title, year: input.year, categories: input.categories, multipleEpisodes: input.multiple,
+                  tmdbID: input.tmdbID, imdbID: input.imdbID)
+        guard year != nil, kind != nil, seasonNumber == nil, tmdbID == nil, imdbID == nil,
+              let hint = CloudTVRatingInput.titleHint(input.original),
+              title.range(of: #"\p{Han}"#, options: .regularExpression) != nil,
+              input.title.range(of: #"(?i)[上下中前后後终終][篇部集卷章段季话話]|[（(【\[]\s*[上下中]\s*[）)】\]]|[上下中]$|第[一二三四五六七八九十0-9]+[部季章篇]|part\s|续集|續集"#,
+                                options: .regularExpression) == nil,
+              title.rangeOfCharacter(from: .decimalDigits) == nil,
+              hint.range(of: #"(?i)\b(?:part|chapter|volume|vol|ii|iii|iv|sequel|season|episode)\b"#,
+                         options: .regularExpression) == nil,
+              let latin = title.applyingTransform(.toLatin, reverse: false) else { return }
+        let words = latin.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .split { !$0.isLetter && !$0.isNumber }
+        let alias = hint.lowercased().filter(\.isLetter)
+        guard !words.isEmpty, alias != words.joined(), alias != String(words.compactMap(\.first)) else { return }
+        original = hint
+    }
 
     public init?(title: String, year: String, categories: [String], multipleEpisodes: Bool,
                  tmdbID: String = "", imdbID: String = "") {
@@ -168,6 +219,7 @@ private struct RatingLookup {
         let provider: String
         let kind: Kind
         let id: String
+        var original: String? = nil
     }
     let query: CloudTVRatingQuery
     let profile: CloudTVMetadata
@@ -295,26 +347,49 @@ private struct RatingLookup {
         let path = "/search/" + (query.kind?.mdb ?? "any")
         guard let response = await fetch(path, mdb: true, params: params),
               let rows = response["search"] as? [RatingJSON] else { return nil }
+        // One extra search only after an explicit empty response. Never retry errors or ambiguity.
+        if rows.isEmpty, response["total"] == nil || number(response["total"]) == 0,
+           let original = query.original, let kind = query.kind, let year = query.year {
+            params["query"] = original
+            guard let retry = await fetch(path, mdb: true, params: params),
+                  let choices = retry["search"] as? [RatingJSON],
+                  retry["total"] == nil || number(retry["total"]) == Double(choices.count) else { return nil }
+            let matches = choices.filter {
+                Kind(string($0["type"] ?? $0["media_type"])) == kind && string($0["year"]) == year
+                    && string($0["title"] ?? $0["name"]).caseInsensitiveCompare(original) == .orderedSame
+            }
+            guard matches.count == 1, let row = matches.first else { return nil }
+            return target(for: row, kind: kind, original: original)
+        }
         var candidates = Set<Target>()
         for row in rows {
             let type = string(row["type"] ?? row["mediatype"] ?? row["media_type"])
             guard let kind = type.isEmpty ? query.kind : Kind(type), matches(row, kind: kind, mdb: true),
                   query.tmdbID == nil || MDBListScores.providerID(row, provider: "tmdb") == query.tmdbID,
                   query.imdbID == nil || MDBListScores.providerID(row, provider: "imdb") == query.imdbID else { continue }
-            for provider in ["tmdb", "imdb", "mdblist"] {
-                if let id = MDBListScores.providerID(row, provider: provider) {
-                    candidates.insert(Target(provider: provider, kind: kind, id: id))
-                    break
-                }
-            }
+            if let match = target(for: row, kind: kind) { candidates.insert(match) }
         }
         return candidates.count == 1 ? candidates.first : nil
+    }
+
+    private func target(for row: RatingJSON, kind: Kind, original: String? = nil) -> Target? {
+        for provider in ["tmdb", "imdb", "mdblist"] {
+            if let id = MDBListScores.providerID(row, provider: provider) {
+                return Target(provider: provider, kind: kind, id: id, original: original)
+            }
+        }
+        return nil
     }
 
     /// A detail response can use a translated title. Check typed IDs, not translated labels.
     private func confirms(_ row: RatingJSON, target: Target) -> Bool {
         let type = string(row["type"] ?? row["mediatype"] ?? row["media_type"])
         if !type.isEmpty, Kind(type) != target.kind { return false }
+        if let original = target.original {
+            let name = string(row["title"] ?? row["name"])
+            if !name.isEmpty, name != query.title, name.caseInsensitiveCompare(original) != .orderedSame { return false }
+            if row["year"] != nil, string(row["year"]) != query.year { return false }
+        }
         if let id = MDBListScores.providerID(row, provider: target.provider), id != target.id { return false }
         if let imdb = query.imdbID, let id = MDBListScores.providerID(row, provider: "imdb"), id != imdb { return false }
         return true
@@ -335,6 +410,11 @@ public actor CloudTVRatingService {
     init(snapshot: @escaping Snapshot, load: @escaping Transport) {
         self.snapshot = snapshot
         self.load = load
+    }
+
+    public func ratings(for input: CloudTVRatingInput, revision: UInt64) async -> CloudTVRatings? {
+        guard !Task.isCancelled, snapshot().0 == revision, let query = CloudTVRatingQuery(input) else { return nil }
+        return await ratings(for: query, revision: revision)
     }
 
     public func ratings(for query: CloudTVRatingQuery, revision: UInt64) async -> CloudTVRatings? {

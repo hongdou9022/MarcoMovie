@@ -8585,13 +8585,13 @@ public final class CmsClient: @unchecked Sendable {
         return nil
     }
 
-    private func mergeVideoFallback(primary: CmsVideo, fallback: CmsVideo) -> CmsVideo {
+    func mergeVideoFallback(primary: CmsVideo, fallback: CmsVideo) -> CmsVideo {
         let trimmedPrimaryId = primary.id.trimmingCharacters(in: .whitespacesAndNewlines)
         let isPlaceholderId = trimmedPrimaryId.isEmpty || trimmedPrimaryId == "0" || trimmedPrimaryId == "1"
         let resolvedId = isPlaceholderId && !fallback.id.isEmpty ? fallback.id : (trimmedPrimaryId.isEmpty ? fallback.id : primary.id)
         let primaryPosterUsable = !primary.poster.isEmpty && !CmsParser.isBrokenPosterUrl(primary.poster)
         let resolvedPoster = primaryPosterUsable ? primary.poster : (fallback.poster.isEmpty ? primary.poster : fallback.poster)
-        return CmsVideo(
+        var merged = CmsVideo(
             id: resolvedId,
             title: primary.title.isEmpty ? fallback.title : primary.title,
             poster: resolvedPoster,
@@ -8609,6 +8609,12 @@ public final class CmsClient: @unchecked Sendable {
             backdropUrl: primary.backdropUrl.isEmpty ? fallback.backdropUrl : primary.backdropUrl,
             logoUrl: primary.logoUrl.isEmpty ? fallback.logoUrl : primary.logoUrl
         )
+        merged.ratingTMDBID = primary.ratingTMDBID
+        merged.ratingIMDBID = primary.ratingIMDBID
+        merged.ratingCategory = primary.ratingCategory
+        merged.ratingOriginalTitle = primary.ratingOriginalTitle
+        merged.inheritRatingHints(from: fallback)
+        return merged
     }
 
     private func appendQuery(_ rawBase: String, params: [String: String]) -> String {

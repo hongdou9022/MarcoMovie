@@ -2230,18 +2230,41 @@ public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
     public var ratingTMDBID = ""
     public var ratingIMDBID = ""
     public var ratingCategory = ""
+    public var ratingOriginalTitle = ""
 
     mutating func applyRatingHints(_ fields: [String: Any], fallback: CmsVideo? = nil) {
-        func field(_ keys: [String], defaultValue: String?) -> String {
+        func field(_ keys: [String]) -> String {
             for key in keys {
                 let value = (fields[key] as? String) ?? (fields[key] as? NSNumber)?.stringValue ?? ""
                 if !value.isEmpty { return String(value.prefix(64)) }
             }
-            return defaultValue ?? ""
+            return ""
         }
-        ratingTMDBID = field(["tmdb_id", "tmdbId", "vod_tmdb_id", "vod_tmdb"], defaultValue: fallback?.ratingTMDBID)
-        ratingIMDBID = field(["imdb_id", "imdbId", "vod_imdb_id", "vod_imdb"], defaultValue: fallback?.ratingIMDBID)
-        ratingCategory = field(["media_type", "type_name", "vod_class"], defaultValue: fallback?.ratingCategory)
+        ratingTMDBID = field(["tmdb_id", "tmdbId", "vod_tmdb_id", "vod_tmdb"])
+        ratingIMDBID = field(["imdb_id", "imdbId", "vod_imdb_id", "vod_imdb"])
+        ratingCategory = field(["media_type", "type_name", "vod_class"])
+        ratingOriginalTitle = ""
+        for key in ["original_title", "original_name", "vod_original_title", "vod_original_name", "vod_en"] {
+            guard let raw = fields[key] as? String,
+                  let value = CloudTVRatingInput.titleHint(raw) else { continue }
+            ratingOriginalTitle = value
+            break
+        }
+        if let fallback { inheritRatingHints(from: fallback) }
+    }
+
+    /// A detail can omit fields from the listing. Never transfer hints across CMS identities or cuts.
+    mutating func inheritRatingHints(from listing: CmsVideo) {
+        guard id == listing.id, title == listing.title,
+              year.isEmpty || listing.year.isEmpty || year == listing.year,
+              ratingTMDBID.isEmpty || listing.ratingTMDBID.isEmpty || ratingTMDBID == listing.ratingTMDBID,
+              ratingIMDBID.isEmpty || listing.ratingIMDBID.isEmpty || ratingIMDBID == listing.ratingIMDBID,
+              ratingCategory.isEmpty || listing.ratingCategory.isEmpty || ratingCategory == listing.ratingCategory
+        else { return }
+        if ratingTMDBID.isEmpty { ratingTMDBID = listing.ratingTMDBID }
+        if ratingIMDBID.isEmpty { ratingIMDBID = listing.ratingIMDBID }
+        if ratingCategory.isEmpty { ratingCategory = listing.ratingCategory }
+        if ratingOriginalTitle.isEmpty { ratingOriginalTitle = listing.ratingOriginalTitle }
     }
 
     public var id: String
