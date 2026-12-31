@@ -329,10 +329,18 @@ def private_settings(scope,name,web_description,device_description):
     device['parameters'].append(dict(name='If-None-Match',required=False,schema=STR,**{'in':'header'}))
     device['responses']['200']['headers']={'ETag':dict(schema=STR,description='Schema, account, client kind and settings revision')}
     device['responses']['304']={'description':'The authorized device already has the current settings.'}
+    if scope=='media':
+        device['parameters'].append(dict(name='X-CloudTV-Media',required=False,schema=dict(type='string'),example='2',
+            description='Only android_tv opts in with the exact value 2, including on retries. Missing or unknown values select TMDB only. Other clients ignore this header.',
+            **{'in':'header'}))
+        headers=device['responses']['200']['headers']
+        headers['ETag']['description']='Account, client kind, settings revision and negotiated projection. TV tags for TMDB only and full settings are distinct.'
+        headers['Vary']=dict(schema=STR,description='Includes X-CloudTV-Media on Android TV.')
+        device['responses']['304']['headers']=headers
 
 private_settings('media','MediaSettings',
     'Administrator settings apply to every member. An older disabled provider can still have a saved key. Enabling it requires an explicit save.',
-    'Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phones, tablets and Windows also receive MDBList and rating visibility. Only enabled providers include a key.')
+    'Inherits the administrator profile. Legacy member settings are ignored. Phones, tablets, Windows and Android TV with X-CloudTV-Media: 2 receive TMDB, MDBList and rating visibility. Other Android TV requests receive TMDB only. Both projections use schemaVersion 1. Only enabled providers include a key.')
 private_settings('drive','DriveSettings',
     'Current account only. Only configuration status is returned for each drive.',
     'Only configured drives are included. Third-party Pan plugins require explicit per-line authorization on the device.')

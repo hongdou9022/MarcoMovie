@@ -249,7 +249,7 @@ createApp({
       .replace(/^feed_refresh_failed\b/,"采集失败，请检查来源后重试")
       .replace(/^metadata_(not_ready|key_missing|key_invalid|unavailable)\b/,"网站尚未就绪，请检查元数据存储和加密密钥")
       .replace(/^confirm_metadata_proxy\b/,"切换 TMDB 接口代理会改变密钥接收方，请重新输入 API Key 确认")
-      .replace(/^invalid_metadata_proxy\b/,"代理需使用 HTTPS 地址，不支持账号、查询参数或片段")
+      .replace(/^invalid_metadata_proxy\b/,"请检查 HTTPS 代理的域名、端口和路径。地址不能含账号、查询参数或片段，编码后最多 1024 个字符")
       .replace(/^invalid_metadata_key\b/,"请检查 API Key 或 Token 格式")
       .replace(/^invalid_metadata\b/,"请核对元数据选项")
       .replace(/^https_required\b/,"请通过 HTTPS 访问网站后再管理凭证")
@@ -1279,7 +1279,7 @@ createApp({
       section("数据服务",[
         ...Object.entries(providerNames).map(([k,name])=>{
           const provider=p[k],stored=hasKey(provider),paused=stored&&provider.mode==="disabled";
-          const scope=k==="tmdb"?"手机、平板和 TV · 海报、剧照及资料":"手机与平板 · 多平台评分";
+          const scope=k==="tmdb"?"影片资料、海报、剧照和 TMDB 评分":"MDBList 评分和烂番茄评分";
           return h("div",{class:"media-option",key:k},[
             h("div",[h("h3",name),h("p",{class:"muted"},scope)]),
             h("div",[badge(paused?"已保存，尚未启用":stored?"已配置":"未配置",paused?"warm":stored?"configured":"empty"),
@@ -1291,10 +1291,10 @@ createApp({
           ]);
         }),
         h("div",{class:"media-option"},[
-          h("div",[h("h3","详情页评分"),h("p",{class:"muted"},"手机与平板 · 控制评分标签的显示")]),
+          h("div",[h("h3","详情页评分"),h("p",{class:"muted"},"选择详情页显示的评分")]),
           h("p",{class:"muted"},ratings.filter(([k])=>p.ratings[k]).map(([,n])=>n).join("、")||"隐藏全部评分"),
           button("配置",()=>editRatings(p),{"aria-label":"配置详情页评分"})]),
-        h("div",{class:"panel-foot"},"密钥会下发到"+mediaAudience()+"的适用设备，不写入订阅链接。网站不回显已保存的密钥。"+(p.updatedAt?" 上次更新 "+formatDate(p.updatedAt):""))
+        h("div",{class:"panel-foot"},"网站向"+mediaAudience()+"的已绑定设备下发密钥，网页不回显，订阅链接不包含密钥。客户端自行查询评分，已配置仅表示已保存。"+(p.updatedAt?" 上次更新 "+formatDate(p.updatedAt):""))
       ])
     ];
   }
@@ -1316,11 +1316,12 @@ createApp({
     return settingsDialog("配置 "+name,()=>[
       stored&&prior.mode==="disabled"?h("p",{class:"lead"},"密钥已保存，尚未启用。点击「保存」后将为"+mediaAudience()+"启用此服务。"):null,
       label(tmdb?"TMDB API Key 或 v4 Token":"MDBList API Key",secret.render(),
-        "保存后，密钥将下发到"+mediaAudience()+"的 Android "+(tmdb?"手机、平板和电视。":"手机和平板。")+"请勿输入 Cookie 或账户密码。"),
+        (tmdb?"输入 v3 API Key 或 v4 读取令牌，省略 Bearer 前缀。":"输入 MDBList 提供的 API Key。旧版 Android TV 仅接收 TMDB。")+
+        "密钥会下发到"+mediaAudience()+"支持此服务的 Android、iOS 和 Windows 设备。请勿输入 Cookie 或账户密码。"),
       tmdb?label("资料语言",select(edit.language,v=>edit.language=v,languages)):null,
       tmdb?grid([
-        address("apiProxy","接口代理（可选）","代理会收到密钥。仅填写可信的 HTTPS 地址，切换代理需重新输入密钥。"),
-        address("imageProxy","图片代理（可选）","使用 HTTPS 地址，不带查询参数。")]):null
+        address("apiProxy","接口代理（可选）","仅填可信的 HTTPS 基址，可带 /3。代理会收到密钥，切换代理需重新输入密钥。"),
+        address("imageProxy","图片代理（可选）","填写 HTTPS 图片基址，可带 /t/p。两种地址均不带查询参数。")]):null
     ],()=>{
       const part={mode:"enabled"},key=secret.read();
       if(key)part.apiKey=key;
@@ -1332,7 +1333,7 @@ createApp({
     const edit=reactive(Object.fromEntries(ratings.map(([key])=>[key,p.ratings[key]===true])));
     return settingsDialog("详情页评分",()=>[
       grid(ratings.map(([k,title])=>label(title,check(edit[k],v=>edit[k]=v)))),
-      h("p",{class:"lead"},mediaAudience()+"的手机和平板统一沿用此设置。有可用数据时，详情页会显示勾选的评分。")
+      h("p",{class:"lead"},mediaAudience()+"的适用客户端在匹配影片并取得数据后显示勾选的评分。烂番茄评分由 MDBList 提供。")
     ],()=>saveMetadata({revision:p.revision,ratings:{...edit,managed:true}}));
   }
   function subscriptionPreview(){

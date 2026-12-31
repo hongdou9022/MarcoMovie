@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { readFile, readdir } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { resolve, relative } from "node:path";
 
 const bundle = (await build({
@@ -133,8 +134,31 @@ try{
   console.log("PASS live catalog subscriptions, expiry, selection, relative addresses and device responses");
   const media="me/media-settings",device=media+"/device";
   const secret=randomBytes(16).toString("hex"),otherSecret=randomBytes(16).toString("hex");
+  const readToken="eyJ"+randomBytes(24).toString("base64url")+"."+randomBytes(32).toString("base64url")+".fixture";
   const assertPrivate=(res)=>{
-    for (const value of [secret,otherSecret])assert.equal(res.raw.includes(value),false,"credential leak");
+    for (const value of [secret,otherSecret,readToken])assert.equal(res.raw.includes(value),false,"credential leak");
+  };
+  // Never include a credential-bearing response in an assertion failure.
+  const sameProfile=(actual,expected)=>assert.ok(isDeepStrictEqual(actual,expected),"device media profile mismatch");
+  // Send the real header over the fixture's loopback listener (Worker or Go).
+  const mediaHttp=async (auth,version,tag,status=200)=>{
+    const headers=typeof auth==="string"?{Authorization:"Bearer "+auth}:{...auth};
+    if(version!==undefined)headers["X-CloudTV-Media"]=version;
+    if(tag)headers["If-None-Match"]=tag;
+    const res=await fetch(new URL("/api/v2/"+device,root),{headers,redirect:"error"});
+    assert.equal(res.status,status,"media settings HTTP status");
+    assert.equal(res.headers.get("cache-control"),"private, no-store");
+    const raw=await res.text();
+    checks++;
+    if(status>=400){assertPrivate({raw});return;}
+    assert.ok(res.headers.get("etag"));
+    if(auth===tv)assert.match(res.headers.get("vary")||"",/\bx-cloudtv-media\b/i);
+    if(status===304){
+      assert.equal(res.headers.get("etag"),tag);
+      assert.equal(raw.length,0);
+      return;
+    }
+    return {data:JSON.parse(raw),tag:res.headers.get("etag")};
   };
   const ratingFlags={managed:true,douban:true,tmdb:true,mdblist:true,rotten:false};
   // A legacy member row must never supply a device, even with no site settings.
@@ -151,6 +175,8 @@ try{
   const oldTag=await api(device,phone,undefined,"GET",200,{"If-None-Match":'"media-1-android_phone-0"'});
   assert.equal(oldTag.data.ratings.managed,true);
   assert.deepEqual(oldTag.data.mdblist,{mode:"disabled"});
+  const emptyTv=await mediaHttp(tv,"2");
+  sameProfile(emptyTv.data,oldTag.data);
   await api(media,admin,{revision:0,tmdb:{mode:"local"}},"PATCH",400);
   await api(media,admin,{revision:0,ratings:{...ratingFlags,managed:false}},"PATCH",400);
   await api(device,null,undefined,"GET",401);
@@ -159,8 +185,20 @@ try{
   await api(media,tv,undefined,"GET",403);
   await api(media,phone,{revision:0,tmdb:{mode:"disabled"}},"PATCH",403);
   await api(media,{...admin,"X-CSRF-Token":""},{revision:0,tmdb:{mode:"disabled"}},"PATCH",403);
-  const draft={revision:0,tmdb:{mode:"enabled",apiKey:secret,language:"zh-TW",apiProxy:"https://proxy.example.invalid/api/"},
+  const imageProxy="https://例.example.invalid/封面/t/p";
+  const draft={revision:0,tmdb:{mode:"enabled",apiKey:secret,language:"zh-TW",apiProxy:"https://proxy.example.invalid/api/",imageProxy},
     mdblist:{mode:"enabled",apiKey:otherSecret},ratings:ratingFlags};
+  // A single bad TMDB address makes the Android client reject both providers.
+  for(const address of ["https://bad_host.example.invalid","https://api..example.invalid",
+      "https://proxy.example.invalid:65536","https://proxy.example.invalid/[q]",
+      "https://proxy.example.invalid/%zz","https://proxy.example.invalid/|",
+      "https://proxy.example.invalid/"+"片".repeat(112)]){
+    for(const field of ["apiProxy","imageProxy"]){
+      const invalid=await api(media,admin,{...draft,tmdb:{...draft.tmdb,[field]:address}},"PATCH",400);
+      assert.equal(invalid.data.error,"invalid_metadata_proxy");
+      assertPrivate(invalid);
+    }
+  }
   for(const part of [{tmdb:{mode:"enabled"}},{tmdb:{mode:"enabled",apiKey:secret,apiProxy:"http://unsafe.invalid"}},
      {tmdb:{mode:"enabled",apiKey:secret,language:"unknown"}},{bili:{mode:"enabled"}},
      {ratings:{...ratingFlags,douban:"on"}},{user_id:"another"},{mdblist:{mode:"enabled",apiKey:"abc\\n"}}]){
@@ -175,32 +213,48 @@ try{
   const apple=[iphone,(await login("primary","ios_pad")).accessToken];
   for(const token of apple){
     const profile=await api(device,token,undefined,"GET",200,{"If-None-Match":appProfile.headers.get("etag")});
-    assert.deepEqual(profile.data,appProfile.data);
+    sameProfile(profile.data,appProfile.data);
     await api(device,token,undefined,"GET",304,{"If-None-Match":profile.headers.get("etag")});
     await api(media,token,undefined,"GET",403);
   }
-  assert.equal(appProfile.data.tmdb.apiKey,secret);
+  assert.ok(appProfile.data.tmdb.apiKey===secret);
   assert.equal(appProfile.data.tmdb.apiProxy,"https://proxy.example.invalid/api");
-  assert.equal(appProfile.data.mdblist.apiKey,otherSecret);
+  assert.equal(appProfile.data.tmdb.imageProxy,new URL(imageProxy).href);
+  assert.ok(appProfile.data.mdblist.apiKey===otherSecret);
   assert.equal(appProfile.headers.get("Cache-Control"),"private, no-store");
   assert.deepEqual(appProfile.data.ratings,ratingFlags);
   const winMedia=await api(device,win);
-  assert.deepEqual(winMedia.data,appProfile.data);
+  sameProfile(winMedia.data,appProfile.data);
   assert.notEqual(winMedia.headers.get("etag"),appProfile.headers.get("etag"));
   await api(device,win,undefined,"GET",304,{"If-None-Match":winMedia.headers.get("etag")});
   await api(media,win,undefined,"GET",403);
-  const tvSettings=(await api(device,tv)).data;
-  assert.equal(tvSettings.tmdb.apiKey,secret);
-  assert.equal(Object.hasOwn(tvSettings,"mdblist"),false);
+  const legacy=await mediaHttp(tv);
+  sameProfile(legacy.data,{schemaVersion:1,revision:1,tmdb:appProfile.data.tmdb});
+  const full=await mediaHttp(tv,"2",legacy.tag);
+  sameProfile(full.data,appProfile.data);
+  assert.notEqual(full.tag,emptyTv.tag);
+  assert.notEqual(full.tag,legacy.tag);
+  assert.notEqual(full.tag,appProfile.headers.get("etag"));
+  await mediaHttp(tv,"2",full.tag,304);
+  for(const version of [undefined,"1","02","2, 1","3"]){
+    const fallback=await mediaHttp(tv,version,full.tag);
+    sameProfile(fallback.data,legacy.data);
+    assert.equal(fallback.tag,legacy.tag);
+    await mediaHttp(tv,version,legacy.tag,304);
+  }
+  await mediaHttp(phone,"2",appProfile.headers.get("etag"),304);
+  await mediaHttp(null,"2",full.tag,401);
+  await mediaHttp(member,"2",full.tag,403);
+  await mediaHttp(admin,"2",full.tag,403);
   await api(device,phone,undefined,"GET",304,{"If-None-Match":appProfile.headers.get("etag")});
   assert.match(appProfile.headers.get("etag"),/^"media-3-/);
   const staleEtag=appProfile.headers.get("etag").replace("media-3-","media-2-");
-  assert.deepEqual((await api(device,phone,undefined,"GET",200,{"If-None-Match":staleEtag})).data,appProfile.data);
+  sameProfile((await api(device,phone,undefined,"GET",200,{"If-None-Match":staleEtag})).data,appProfile.data);
   const padProfile=await api(device,pad);
-  assert.deepEqual(padProfile.data,appProfile.data);
+  sameProfile(padProfile.data,appProfile.data);
   const secondPhone=(await login("viewer","android_phone")).accessToken;
   const secondProfile=await api(device,secondPhone,undefined,"GET",200,{"If-None-Match":appProfile.headers.get("etag")});
-  assert.deepEqual(secondProfile.data,appProfile.data);
+  sameProfile(secondProfile.data,appProfile.data);
   assert.notEqual(secondProfile.headers.get("etag"),appProfile.headers.get("etag"));
   assertPrivate(await api("catalog",member));
   await published(phone);
@@ -216,8 +270,10 @@ try{
   const patch={revision:1,mdblist:{mode:"disabled",apiKey:null}};
   assert.equal((await api(media,admin,patch,"PATCH")).data.mdblist.configured,false);
   const after=(await api(device,phone,undefined,"GET",200,{"If-None-Match":appProfile.headers.get("etag")})).data;
-  assert.equal(after.tmdb.apiKey,secret);
-  assert.deepEqual(after.mdblist,{mode:"disabled"});
+  assert.ok(after.tmdb.apiKey===secret);
+  sameProfile(after.mdblist,{mode:"disabled"});
+  const tvAfter=await mediaHttp(tv,"2",full.tag);
+  sameProfile(tvAfter.data,after);
   await api(media,admin,{revision:2,tmdb:{mode:"disabled"}},"PATCH",400);
   await api(media,admin,{revision:2,tmdb:{mode:"disabled",apiKey:null}},"PATCH");
   assertPrivate(await api(device,tv));
@@ -229,6 +285,10 @@ try{
   assert.deepEqual(cleared.data.mdblist,{mode:"disabled"});
   assertPrivate(cleared);
   assert.deepEqual((await api(device,win)).data,cleared.data);
+  const tvCleared=await mediaHttp(tv,"2",tvAfter.tag);
+  sameProfile(tvCleared.data,cleared.data);
+  await mediaHttp(tv,"2",tvCleared.tag,304);
+  console.log("PASS TV media opt-in, legacy fallback, private ETag isolation and credential removal over HTTP");
   console.log("PASS site metadata inheritance, legacy rows ignored, member edits denied and cache refresh");
   assertPrivate(await api(device,phone));
   const drives="me/drive-settings",driveDevice=drives+"/device";
@@ -402,33 +462,55 @@ try{
       await nav("metadata");
       await click("配置 TMDB");
       assert.equal(await dialog.getByLabel("使用方式").count(),0);
-      await dialog.getByLabel("TMDB API Key 或 v4 Token").fill(secret);
+      await dialog.getByLabel("TMDB API Key 或 v4 Token").fill(readToken);
       await dialog.getByLabel("资料语言").selectOption("zh-TW");
+      const proxy=dialog.getByLabel("接口代理（可选）");
+      await proxy.fill("https://bad_host.example.invalid");
+      await click("保存",dialog);
+      await dialog.getByRole("alert").filter({hasText:"HTTPS 代理"}).waitFor();
+      await mediaHttp(tv,"2",tvCleared.tag,304);
+      await proxy.fill("https://PROXY.example.invalid:443/api/3/");
+      await dialog.getByLabel("图片代理（可选）").fill("https://images.example.invalid:8443/img/t/p/");
       await save();
       const active=(await api(device,tv)).data;
       assert.equal(active.tmdb.language,"zh-TW");
-      assert.ok(active.tmdb.apiKey===secret);
+      assert.equal(active.tmdb.apiProxy,"https://proxy.example.invalid/api/3");
+      assert.equal(active.tmdb.imageProxy,"https://images.example.invalid:8443/img/t/p");
+      assert.ok(active.tmdb.apiKey===readToken);
+      const tmdbOnly=await mediaHttp(tv,"2",tvCleared.tag);
+      sameProfile(tmdbOnly.data.mdblist,{mode:"disabled"});
       await page.setViewportSize({width:390,height:844});
       await click("配置 TMDB");
       assert.equal(await dialog.locator('input[type=password]').inputValue(),"");
       await rejectOverflow(2048);
       await click("取消",dialog);
-      assert.ok((await api(device,tv)).data.tmdb.apiKey===secret);
+      assert.ok((await api(device,tv)).data.tmdb.apiKey===readToken);
       await click("配置 MDBList");
       assert.equal(await dialog.getByLabel("使用方式").count(),0);
       await dialog.getByLabel("MDBList API Key").fill(otherSecret);
       await save();
+      const both=await mediaHttp(tv,"2",tmdbOnly.tag);
+      sameProfile(both.data.tmdb,active.tmdb);
+      assert.ok(both.data.mdblist.apiKey===otherSecret);
+      assert.equal(both.data.ratings.rotten,false);
       await click("配置详情页评分");
       assert.equal(await dialog.getByLabel("使用网站配置").count(),0);
       await dialog.getByLabel("豆瓣").uncheck();
+      await dialog.getByLabel("烂番茄").check();
       await save();
       const updated=(await api(device,phone)).data;
-      assert.ok(updated.mdblist.apiKey===otherSecret);
-      assert.equal(updated.ratings.douban,false);
+      sameProfile(updated,{...both.data,revision:both.data.revision+1,ratings:{...ratingFlags,douban:false,rotten:true}});
+      const tvUpdated=await mediaHttp(tv,"2",both.tag);
+      sameProfile(tvUpdated.data,updated);
+      assertPrivate(await api(media,admin));
+      assertPrivate({raw:await page.content()});
       await click("清除 MDBList 密钥");
       await click("确认清除",dialog);
       await dialog.waitFor({state:"hidden"});
-      assert.deepEqual((await api(device,phone)).data.mdblist,{mode:"disabled"});
+      const removed=await mediaHttp(tv,"2",tvUpdated.tag);
+      sameProfile(removed.data.mdblist,{mode:"disabled"});
+      sameProfile(removed.data.tmdb,active.tmdb);
+      sameProfile((await api(device,phone)).data,removed.data);
       await page.setViewportSize({width:1366,height:900});
       await click("账户菜单");
       await click("退出登录");
