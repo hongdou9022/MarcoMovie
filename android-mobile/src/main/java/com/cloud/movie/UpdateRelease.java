@@ -23,6 +23,23 @@ class UpdateRelease {
         return ((Number) value).intValue();
     }
 
+    // Only called for the individually validated platform/channel in a signed website index.
+    UpdateRelease(JSONObject item, String abi, String[] routes) throws Exception {
+        this.abi = abi;
+        version = item.getString("versionName");
+        code = integer(item, "build");
+        minSdk = integer(item, "minOS");
+        preview = "preview".equals(item.getString("channel"));
+        notes = item.getString("notes");
+        JSONObject artifact = item.getJSONObject("artifacts").getJSONObject(abi);
+        size = integer(artifact, "size");
+        sha = artifact.getString("sha256");
+        url = artifact.getString("url");
+        downloads = routes.clone();
+        if (!"android-mobile".equals(item.getString("platform")) || size > UpdatePolicy.MAX_APK
+                || !url.equals(downloads[downloads.length - 1])) throw new IOException("invalid release");
+    }
+
     UpdateRelease(JSONObject data, String channel, boolean mobile, String abi) throws Exception {
         if (integer(data, "schema") != 2
                 || !UpdatePolicy.platform(mobile).equals(data.getString("platform"))

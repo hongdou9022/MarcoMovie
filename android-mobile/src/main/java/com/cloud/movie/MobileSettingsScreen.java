@@ -666,7 +666,7 @@ final class MobileSettingsScreen {
     }
 
     static String formatUpdateBadge(MainActivity a) {
-        UpdateManager.Release pendingUpdate = UpdateManager.get(a).available;
+        UpdateManager.Release pendingUpdate = UpdateManager.get(a).offer();
         return pendingUpdate != null
                 ? ("新版 v" + pendingUpdate.version)
                 : ("v" + UpdateManager.installedVersion(a));
