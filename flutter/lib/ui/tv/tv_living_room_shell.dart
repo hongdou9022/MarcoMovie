@@ -14,6 +14,7 @@ import '../../core/app_update.dart';
 import '../../core/cms_client.dart';
 import '../../core/models.dart';
 import '../../core/ohos_runtime.dart';
+import '../windows_station_update.dart';
 import '../../core/storage_service.dart';
 import '../apple_theme.dart';
 import '../cloud_sync_panel.dart';
@@ -3361,6 +3362,9 @@ class _TvLivingRoomShellState extends State<TvLivingRoomShell> {
   }
 
   Widget _buildSettingsUpdateSection() {
+    if (Platform.isWindows && !OhosRuntime.isOhos) {
+      return WindowsUpdateEntry(storage: widget.storage, installedVersion: _installedVersion);
+    }
     final release = _latestUpdate;
     final hapUrl = release?.harmonyosUrl?.toString() ?? '';
     final releasePageUrl =

@@ -59,6 +59,7 @@ import '../core/windows_live.dart';
 import '../core/windows_routes.dart' show WindowsSearchScope, WindowsEpisodes;
 import '../core/windows_search_session.dart';
 import '../core/windows_playback_fallback.dart';
+import '../core/windows_station_updates.dart';
 import 'windows/windows_search_stats.dart';
 import 'windows/windows_drive_browser.dart';
 import 'windows/windows_title_suggestions.dart';
@@ -85,7 +86,7 @@ import 'ios_settings.dart';
 import 'ios_update_sheet.dart';
 import 'windows_ai_lab_panel.dart';
 import 'windows_update_notice.dart';
-import 'windows_update_sheet.dart';
+import 'windows_station_update.dart';
 import 'live_station_badge.dart';
 import 'macos_update_sheet.dart';
 import 'media_folder_browser_page.dart';
@@ -16924,7 +16925,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       showAppleModalSheet<void>(
         context: context,
         title: '检查版本更新',
-        builder: (_) => WindowsUpdateSheet(
+        builder: (_) => WindowsUpdateEntry(
+          storage: widget.storage,
           installedVersion: _currentAppVersion,
           readVersion: _resolveInstalledAppVersion,
         ),

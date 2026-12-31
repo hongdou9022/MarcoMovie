@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'windows_catalog.dart';
+import 'windows_update_manifest.dart';
 import 'desktop_webview_js_bridge.dart';
 import 'windows_library.dart';
 
@@ -25,6 +26,7 @@ class CloudTvWindows {
       (catalog?.config.sites.length ?? 0) + (catalog?.config.lives.length ?? 0);
 
   final StorageService storage;
+  static final _boundDevice = Expando<String>();
   static final _cooldowns = <String, DateTime>{};
   String get _profileKey => sha256
       .convert(utf8.encode(storage.dataDirectory.absolute.path.toLowerCase()))
@@ -100,9 +102,10 @@ class CloudTvWindows {
       }
       return;
     }
-    if (catalog?.owner == _owner) return;
+    if (catalog?.owner == _owner && _boundDevice[catalog!] == deviceId) return;
     await DesktopWebViewJsBridge.instance.selectWindowsAccount(_owner);
     final profile = WindowsCatalog(_owner);
+    _boundDevice[profile] = deviceId;
     final journal = 'windows-routes-$_owner.json';
     profile.routes.save = (data) => storage.writeWindowsCache(journal, data);
     try {
@@ -290,6 +293,7 @@ class CloudTvWindows {
     String? etag,
     String? ifMatch,
     int? schema,
+    CloudReply? unauthorized,
   }) async {
     final a = _active;
     if (a == null) throw StateError('请先登录');
@@ -300,7 +304,7 @@ class CloudTvWindows {
       throw const CloudFailure(429, 'rate_limited');
     }
     _cooldowns.remove(bucket);
-    var r = await _request(
+    var r = unauthorized ?? await _request(
       base,
       method,
       path,
@@ -347,6 +351,48 @@ class CloudTvWindows {
           .add(Duration(seconds: (r.retryAfter ?? 60).clamp(1, 3600)));
     }
     return r;
+  }
+
+  /// Copy a consistent device session under the existing credential lock,
+  /// but do not hold up library writes or logout for the network round trip.
+  Future<CloudReply> checkUpdates(
+      WindowsCatalog account, WindowsUpdateTarget target) async {
+    if (catalog != account || _boundDevice[account] == null) {
+      throw const CloudFailure(401, 'unauthenticated');
+    }
+    final path = target.path;
+    final bucket = '${account.owner}/api/v2/me/updates';
+    void requireAccount() {
+      if (catalog != account || !loggedIn || deviceId.isEmpty || _owner != account.owner) {
+        throw const CloudFailure(401, 'unauthenticated');
+      }
+    }
+    final session = await _serial(() async {
+      requireAccount();
+      if (_cooldowns[bucket]?.isAfter(DateTime.now()) == true) {
+        throw const CloudFailure(429, 'rate_limited');
+      }
+      return (base: origin, token: _active!['access'] as String, device: deviceId);
+    });
+    final reply = await _request(session.base, 'GET', path, null, session.token);
+    if (catalog != account) throw const CloudFailure(401, 'unauthenticated');
+    if (reply.status == 401) {
+      // Re-read before refresh. Another operation may already have rotated
+      // the token, or the user may have switched to a different device.
+      return _serial(() async {
+        requireAccount();
+        if (deviceId != session.device) {
+          throw const CloudFailure(401, 'unauthenticated');
+        }
+        return _auth('GET', path, null,
+            unauthorized: _active!['access'] == session.token ? reply : null);
+      });
+    }
+    if (reply.status == 429) {
+      _cooldowns[bucket] = DateTime.now()
+          .add(Duration(seconds: (reply.retryAfter ?? 60).clamp(1, 3600)));
+    }
+    return reply;
   }
 
   Future<List<Map>> devices() => _serial(() async {
@@ -590,9 +636,10 @@ class CloudTvWindows {
         req.add(utf8.encode(jsonEncode(body)));
       }
       final resp = await req.close().timeout(const Duration(seconds: 12));
+      final limit = path.startsWith('/api/v2/me/updates?') ? 72 * 1024 : 4 * 1024 * 1024;
       final bytes = <int>[];
       await for (final part in resp.timeout(const Duration(seconds: 12))) {
-        if (bytes.length + part.length > 4 * 1024 * 1024) {
+        if (bytes.length + part.length > limit) {
           throw const FormatException('响应过大');
         }
         bytes.addAll(part);
