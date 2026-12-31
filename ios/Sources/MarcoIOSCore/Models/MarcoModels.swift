@@ -2226,6 +2226,24 @@ public enum SourceVerificationError: LocalizedError, Equatable, Sendable {
 public struct CmsVideo: Codable, Hashable, Identifiable, Sendable {
     /// Transient listing evidence. Search responses may omit every episode URL.
     public var searchPlayFrom = ""
+    /// Explicit catalog identity hints only. Never infer a provider ID from vod_id.
+    public var ratingTMDBID = ""
+    public var ratingIMDBID = ""
+    public var ratingCategory = ""
+
+    mutating func applyRatingHints(_ fields: [String: Any], fallback: CmsVideo? = nil) {
+        func field(_ keys: [String], defaultValue: String?) -> String {
+            for key in keys {
+                let value = (fields[key] as? String) ?? (fields[key] as? NSNumber)?.stringValue ?? ""
+                if !value.isEmpty { return String(value.prefix(64)) }
+            }
+            return defaultValue ?? ""
+        }
+        ratingTMDBID = field(["tmdb_id", "tmdbId", "vod_tmdb_id", "vod_tmdb"], defaultValue: fallback?.ratingTMDBID)
+        ratingIMDBID = field(["imdb_id", "imdbId", "vod_imdb_id", "vod_imdb"], defaultValue: fallback?.ratingIMDBID)
+        ratingCategory = field(["media_type", "type_name", "vod_class"], defaultValue: fallback?.ratingCategory)
+    }
+
     public var id: String
     public var title: String
     public var poster: String

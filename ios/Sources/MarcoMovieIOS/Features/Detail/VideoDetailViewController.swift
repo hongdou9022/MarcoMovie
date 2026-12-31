@@ -1208,6 +1208,7 @@ public final class VideoDetailViewController: UIViewController,
     private var heroContentTopMinConstraint: NSLayoutConstraint?
     private var heroContentBottomConstraint: NSLayoutConstraint?
     private let depthTitleView = CinemaDepthTitleView()
+    private let ratingStrip = CloudTVRatingStrip()
     private let mediaBadgeRow = MediaBadgeRowView(layoutMode: .wrappingFlow)
     private let heroMetaLabel = UILabel()
     private let synopsisLabel = UILabel()
@@ -3620,6 +3621,10 @@ public final class VideoDetailViewController: UIViewController,
 
         heroContentStack.addArrangedSubview(depthTitleView)
         heroContentStack.addArrangedSubview(mediaBadgeRow)
+        heroContentStack.addArrangedSubview(ratingStrip)
+        ratingStrip.onChange = { [weak self] scores in
+            self?.configureMediaBadges(separateRatings: scores != nil)
+        }
         heroContentStack.addArrangedSubview(heroMetaLabel)
         heroContentStack.addArrangedSubview(synopsisLabel)
         heroContentStack.addArrangedSubview(synopsisToggleHintLabel)
@@ -5849,6 +5854,17 @@ public final class VideoDetailViewController: UIViewController,
         )
     }
 
+    private func configureMediaBadges(separateRatings: Bool) {
+        mediaBadgeRow.configure(
+            video: effectiveVideoForDisplay,
+            line: currentActiveLine,
+            maxBadges: 6,
+            compact: true,
+            separateRatings: separateRatings,
+            showDouban: !separateRatings || CloudTVScope.shared.profile?.ratings?["douban"] != false
+        )
+    }
+
     private func renderHeroContent() {
         let displayVideo = effectiveVideoForDisplay
         let snapshot = currentPostureSnapshot()
@@ -5868,12 +5884,12 @@ public final class VideoDetailViewController: UIViewController,
 
         mediaBadgeRow.alignment = isLeftAligned ? .left : .center
         mediaBadgeRow.onDarkBackdrop = isHeroOverCinemaBackdrop
-        mediaBadgeRow.configure(
-            video: displayVideo,
-            line: currentActiveLine,
-            maxBadges: 6,
-            compact: true
-        )
+        ratingStrip.contentHorizontalAlignment = isLeftAligned ? .left : .center
+        ratingStrip.setTitleColor(isHeroOverCinemaBackdrop ? .white : .label, for: .normal)
+        ratingStrip.bind(video: displayVideo, site: activeSite,
+                         excluded: store.isPrivacySpaceUnlocked || store.isSimulatorDemoMode,
+                         override: activeSeriesOverride)
+        configureMediaBadges(separateRatings: ratingStrip.hasManagedRatings)
 
         var metaParts: [String] = []
         if !displayVideo.year.isEmpty { metaParts.append(displayVideo.year) }

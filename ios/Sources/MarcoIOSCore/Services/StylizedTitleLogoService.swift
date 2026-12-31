@@ -3272,6 +3272,7 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
     // MARK: - MDBList Official Ratings API (Rotten Tomatoes Tomatometer & TMDB/IMDb Aggregation)
 
     public struct MdblistRatingResult: Equatable, Hashable, Sendable {
+        public let aggregateScore: Int?
         public let rtScore: Int?
         public let rtAudienceScore: Int?
         public let tmdbScore: Double?
@@ -3279,12 +3280,14 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         public let title: String
 
         public init(
+            aggregateScore: Int? = nil,
             rtScore: Int? = nil,
             rtAudienceScore: Int? = nil,
             tmdbScore: Double? = nil,
             imdbScore: Double? = nil,
             title: String = ""
         ) {
+            self.aggregateScore = aggregateScore
             self.rtScore = rtScore
             self.rtAudienceScore = rtAudienceScore
             self.tmdbScore = tmdbScore
@@ -3424,71 +3427,15 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
             return nil
         }
         let title = (root["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let ratings = root["ratings"] as? [[String: Any]] else {
-            return nil
-        }
-
-        func numericDouble(_ raw: Any?) -> Double? {
-            if let d = raw as? Double { return d }
-            if let i = raw as? Int { return Double(i) }
-            if let n = raw as? NSNumber {
-                if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
-                return n.doubleValue
-            }
-            if let s = raw as? String { return Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            return nil
-        }
-
-        var rtCritic: Int?
-        var rtAudience: Int?
-        var tmdbScore: Double?
-        var imdbScore: Double?
-
-        for entry in ratings {
-            let source = (entry["source"] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased() ?? ""
-            let rawValue = numericDouble(entry["value"])
-            let rawScore = numericDouble(entry["score"])
-
-            switch source {
-            case "tomatoes", "rottentomatoes", "rotten_tomatoes":
-                let chosen = rawValue ?? rawScore
-                if let v = chosen, v >= 1.0, v <= 100.0 {
-                    rtCritic = Int(round(v))
-                }
-            case "tomatoesaudience", "popcornmeter":
-                let chosen = rawValue ?? rawScore
-                if let v = chosen, v >= 1.0, v <= 100.0 {
-                    rtAudience = Int(round(v))
-                }
-            case "tmdb":
-                if let v = rawValue ?? rawScore {
-                    let normalized = v > 10.0 ? (v / 10.0) : v
-                    if normalized >= 1.0, normalized <= 10.0 {
-                        tmdbScore = round(normalized * 10.0) / 10.0
-                    }
-                }
-            case "imdb":
-                if let v = rawValue ?? rawScore {
-                    let normalized = v > 10.0 ? (v / 10.0) : v
-                    if normalized >= 1.0, normalized <= 10.0 {
-                        imdbScore = round(normalized * 10.0) / 10.0
-                    }
-                }
-            default:
-                break
-            }
-        }
-
-        guard rtCritic != nil || rtAudience != nil || tmdbScore != nil || imdbScore != nil else {
-            return nil
-        }
+        let scores = MDBListScores(root)
+        guard scores.aggregate != nil || scores.critic != nil || scores.audience != nil
+            || scores.tmdb != nil || scores.imdb != nil else { return nil }
         return MdblistRatingResult(
-            rtScore: rtCritic,
-            rtAudienceScore: rtAudience,
-            tmdbScore: tmdbScore,
-            imdbScore: imdbScore,
+            aggregateScore: scores.aggregate,
+            rtScore: scores.critic,
+            rtAudienceScore: scores.audience,
+            tmdbScore: scores.tmdb,
+            imdbScore: scores.imdb,
             title: title
         )
     }
@@ -3505,12 +3452,13 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         }
     }
 
-    /// Extracts the best matching MDBList API v2 media target (`imdb` or `tmdb`) from a `/search/{type}`
+    /// Extracts a unique MDBList API v2 media target (IMDb, TMDB or MDBList) from a /search/{type}
     /// payload, supporting both API v2 nested `item.ids.{imdbid,tmdbid}` and legacy top-level fields.
     public static func pickMdblistSearchTarget(
         from data: Data,
         targetYear: String,
-        defaultMediaType: String = "movie"
+        defaultMediaType: String = "movie",
+        targetTitle: String = ""
     ) -> MdblistSearchTarget? {
         guard !data.isEmpty,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -3519,72 +3467,28 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
         else {
             return nil
         }
-        let targetYearInt = Int(extractFourDigitYear(targetYear))
+        let targetYearInt = Int(CanonicalTitleCleaner.extractYear(from: "", fallbackYear: targetYear) ?? "")
+        let expected = CanonicalTitleCleaner.normalizeIdentityKey(targetTitle)
+        let kind = CloudTVRatingQuery.Kind(defaultMediaType)
         var bestTarget: MdblistSearchTarget?
-        var bestRank = -1
-
-        func nonEmptyString(_ raw: Any?) -> String? {
-            if let s = raw as? String {
-                let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                return t.isEmpty ? nil : t
+        for item in list {
+            let type = (item["type"] as? String) ?? ""
+            guard let actual = type.isEmpty ? kind : CloudTVRatingQuery.Kind(type),
+                  kind == nil || kind == actual else { continue }
+            if !expected.isEmpty {
+                let labels = [item["title"], item["name"], item["original_title"]].compactMap { $0 as? String }
+                guard labels.contains(where: { CanonicalTitleCleaner.normalizeIdentityKey($0) == expected }) else { continue }
             }
-            if let i = raw as? Int, i > 0 {
-                return String(i)
+            if let targetYearInt {
+                let year = item["year"] as? Int ?? Int(item["year"] as? String ?? "")
+                guard year == targetYearInt else { continue }
             }
-            if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.intValue > 0 {
-                return String(n.intValue)
-            }
-            return nil
-        }
-
-        for item in list.prefix(8) {
-            let idsObj = item["ids"] as? [String: Any]
-            let imdb = nonEmptyString(idsObj?["imdbid"])
-                ?? nonEmptyString(idsObj?["imdb"])
-                ?? nonEmptyString(item["imdbid"])
-                ?? nonEmptyString(item["imdb"])
-                ?? {
-                    if let rawId = nonEmptyString(item["id"]), rawId.lowercased().hasPrefix("tt") {
-                        return rawId
-                    }
-                    return nil
-                }()
-            let tmdb = nonEmptyString(idsObj?["tmdbid"])
-                ?? nonEmptyString(idsObj?["tmdb"])
-                ?? nonEmptyString(item["tmdbid"])
-                ?? nonEmptyString(item["tmdb"])
-
-            let provider: String
-            let mediaId: String
-            if let imdb = imdb {
-                provider = "imdb"
-                mediaId = imdb
-            } else if let tmdb = tmdb {
-                provider = "tmdb"
-                mediaId = tmdb
-            } else {
-                continue
-            }
-
-            let rawType = (item["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-            let resolvedType: String
-            if rawType == "show" || rawType == "tv" || rawType == "series" {
-                resolvedType = "show"
-            } else if rawType == "movie" {
-                resolvedType = "movie"
-            } else {
-                resolvedType = (defaultMediaType.lowercased() == "show" || defaultMediaType.lowercased() == "tv") ? "show" : "movie"
-            }
-
-            var rank = (provider == "imdb") ? 2 : 1
-            if let yInt = targetYearInt {
-                let itemYear = (item["year"] as? Int) ?? Int((item["year"] as? String) ?? "") ?? 0
-                if itemYear == yInt { rank += 5 }
-                else if itemYear > 0 && abs(itemYear - yInt) <= 1 { rank += 2 }
-            }
-            if rank > bestRank {
-                bestRank = rank
-                bestTarget = MdblistSearchTarget(provider: provider, mediaType: resolvedType, mediaId: mediaId)
+            for provider in ["imdb", "tmdb", "mdblist"] {
+                guard let id = MDBListScores.providerID(item, provider: provider) else { continue }
+                let candidate = MdblistSearchTarget(provider: provider, mediaType: actual.mdb, mediaId: id)
+                if let bestTarget, bestTarget != candidate { return nil }
+                bestTarget = candidate
+                break
             }
         }
         return bestTarget
@@ -3692,7 +3596,8 @@ public final class StylizedTitleLogoService: @unchecked Sendable {
                    let target = pickMdblistSearchTarget(
                        from: searchData,
                        targetYear: cleanYear,
-                       defaultMediaType: normMedia
+                       defaultMediaType: normMedia,
+                       targetTitle: queryTitle
                    )
                 {
                     let detailUrl = buildMdblistMediaInfoUrl(

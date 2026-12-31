@@ -2514,6 +2514,7 @@ public final class CspBridge: @unchecked Sendable {
                     lines: lines
                 )
             )
+            videos[videos.count - 1].applyRatingHints(item)
         }
         return CmsListing(
             page: max(1, page),

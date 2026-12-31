@@ -152,7 +152,9 @@ public final class MediaBadgeRowView: UIView {
         video: CmsVideo,
         line: CmsLine? = nil,
         maxBadges: Int = 6,
-        compact: Bool = false
+        compact: Bool = false,
+        separateRatings: Bool = false,
+        showDouban: Bool = true
     ) {
         let extracted = MediaBadges.videoBadges(for: video, line: line, maxBadges: max(maxBadges, 0))
         let combinedMeta = "\(video.remarks) \(video.description)"
@@ -160,7 +162,9 @@ public final class MediaBadgeRowView: UIView {
         let tmdb = video.tmdbScore ?? MediaBadges.extractTmdbScore(from: combinedMeta)
         let rt = video.rtScore ?? MediaBadges.extractRtScore(from: combinedMeta)
 
-        var merged = buildScoreBadges(doubanScore: douban, tmdbScore: tmdb, rtScore: rt)
+        var merged = buildScoreBadges(doubanScore: showDouban ? douban : nil,
+                                      tmdbScore: separateRatings ? nil : tmdb,
+                                      rtScore: separateRatings ? nil : rt)
         var seenIds = Set(merged.map(\.id))
 
         let remainingSlots = maxBadges > 0 ? max(0, maxBadges - merged.count) : Int.max

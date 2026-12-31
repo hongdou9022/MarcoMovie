@@ -416,8 +416,9 @@ public final class AppStateStore {
         lastCloudTVRefresh = Date()
         Task { @MainActor [weak self] in
             guard let self else { return }
+            async let settings = CloudTVAccount.shared.refreshPrivateSettings(owner: owner)
             _ = try? await self.refreshCloudCatalog(owner: owner)
-            _ = await CloudTVAccount.shared.refreshPrivateSettings(owner: owner)
+            _ = await settings
             await CloudTVLibrary.shared.synchronize(owner: owner)
             self.checkSeries(owner: owner, force: false)
         }
