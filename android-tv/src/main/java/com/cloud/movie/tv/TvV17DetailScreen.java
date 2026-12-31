@@ -446,6 +446,8 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
     private int detectedSeasonCount;
     private double resolvedDouban = 0.0;
     private int resolvedRt = -1;
+    private final TvRatingBinding ratingBinding;
+    private TvRatingLookup.Result websiteRatings = TvRatingLookup.Result.EMPTY;
     private WatchHistory.Entry currentBookmark;
 
     private final List<TvDetailHost.SourceCandidate> sourceCandidates = new ArrayList<>();
@@ -1364,7 +1366,15 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
         refreshTier1Rail();
         rebuildInlineLineAndEpisodeTiers(null);
         wireWorkbenchFocusLinks();
-        applyRatings(0.0, -1);
+        ratingBinding =
+                new TvRatingBinding(
+                        a,
+                        nameplateRow,
+                        (binding, result) -> {
+                            websiteRatings = result;
+                            refreshRatingBadges();
+                        });
+        ratingBinding.bind(video);
         rebuildNameplateBadges();
         populateCast(ImmersivePoster.parseCastNamesFallback(video.director, video.actor));
 
@@ -1424,7 +1434,9 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
                 a,
                 video,
                 details -> {
-                    if (details == null) return;
+                    if (details == null
+                            || (this.video != video
+                                    && !TvDetailHost.sameEdition(this.video, video))) return;
                     officialDetails = details;
                     if (details.doubanScore >= 2.0 || details.rtPercent > 0) {
                         applyRatings(details.doubanScore, details.rtPercent);
@@ -2961,7 +2973,15 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
                         resolvedSite == null ? site : resolvedSite,
                         resolvedVideo == null ? video : resolvedVideo);
         if (resolvedSite != null) this.site = resolvedSite;
-        if (resolvedVideo != null) this.video = resolvedVideo;
+        if (resolvedVideo != null && resolvedVideo != this.video) {
+            if (!TvDetailHost.sameEdition(this.video, resolvedVideo)) {
+                resolvedDouban = 0;
+                resolvedRt = -1;
+                officialDetails = null;
+            }
+            this.video = resolvedVideo;
+            ratingBinding.bind(resolvedVideo);
+        }
         if (this.video != null) {
             cover.setVideoIdentity(this.site != null ? this.site.key : "", this.video);
             if (this.video.backdrop != null && !this.video.backdrop.trim().isEmpty()) {
@@ -3229,30 +3249,7 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
             }
         }
 
-        double db = resolvedDouban;
-        if (db < 2.0) {
-            db = Cms.parseValidDoubanScore(video.doubanScore);
-        }
-        if (db >= 2.0 && db <= 9.9) {
-            TextView dbPill =
-                    buildNameplatePill(
-                            String.format(Locale.US, "豆瓣 %.1f", db),
-                            0xff6ee7b7,
-                            reduceTransparency ? 0xe6113a26 : 0x4200b51d,
-                            0x7034d399);
-            dbPill.setTag("detail-douban-rating");
-            nameplateRow.addView(dbPill, new ViewGroup.LayoutParams(-2, -2));
-        }
-        if (resolvedRt >= 1 && resolvedRt <= 100) {
-            TextView rtPill =
-                    buildNameplatePill(
-                            "烂番茄 " + resolvedRt + "%",
-                            0xffffb4a2,
-                            reduceTransparency ? 0xe6451b14 : 0x42fa320a,
-                            0x70ff6b4a);
-            rtPill.setTag("detail-rt-rating");
-            nameplateRow.addView(rtPill, new ViewGroup.LayoutParams(-2, -2));
-        }
+        refreshRatingBadges();
 
         if (site != null
                 && site.name != null
@@ -3265,6 +3262,66 @@ final class TvV17DetailScreen extends TvDetailHost.SourceView {
                             reduceTransparency ? 0xe61d2433 : 0x36ffffff,
                             0x48ffffff);
             nameplateRow.addView(srcPill, new ViewGroup.LayoutParams(-2, -2));
+        }
+
+        nameplateRow.setVisibility(nameplateRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    // A late score should never cause another history query or rebuild of the other badges.
+    private void refreshRatingBadges() {
+        for (int i = nameplateRow.getChildCount() - 1; i >= 0; --i) {
+            Object tag = nameplateRow.getChildAt(i).getTag();
+            if (tag instanceof String && ((String) tag).endsWith("-rating"))
+                nameplateRow.removeViewAt(i);
+        }
+        if (video == null) return;
+        boolean reduceTransparency =
+                host.prefs != null && host.prefs.getBoolean(Prefs.REDUCED_TRANSPARENCY, false);
+        TvWebsiteMetadata profile = TvTmdbArtworkClient.website(host);
+        double db = resolvedDouban;
+        if (db < 2.0) {
+            db = Cms.parseValidDoubanScore(video.doubanScore);
+        }
+        if (profile.showDouban && db >= 2.0 && db <= 9.9) {
+            TextView dbPill =
+                    buildNameplatePill(
+                            String.format(Locale.US, "豆瓣 %.1f", db),
+                            0xff6ee7b7,
+                            reduceTransparency ? 0xe6113a26 : 0x4200b51d,
+                            0x7034d399);
+            dbPill.setTag("detail-douban-rating");
+            nameplateRow.addView(dbPill, new ViewGroup.LayoutParams(-2, -2));
+        }
+        if (profile.showTmdb && websiteRatings.tmdb > 0) {
+            TextView pill =
+                    buildNameplatePill(
+                            websiteRatings.tmdbLabel(),
+                            0xff70e3ee,
+                            reduceTransparency ? 0xe610354a : 0x42154864,
+                            0x7052aab5);
+            pill.setTag("detail-tmdb-rating");
+            nameplateRow.addView(pill, new ViewGroup.LayoutParams(-2, -2));
+        }
+        if (profile.showMdb && websiteRatings.mdb >= 0) {
+            TextView pill =
+                    buildNameplatePill(
+                            websiteRatings.mdbLabel(),
+                            0xffffdc83,
+                            reduceTransparency ? 0xe6443217 : 0x42604714,
+                            0x70edb237);
+            pill.setTag("detail-mdblist-rating");
+            nameplateRow.addView(pill, new ViewGroup.LayoutParams(-2, -2));
+        }
+        int critics = profile.managed ? websiteRatings.rotten : resolvedRt;
+        if (profile.showRotten && critics >= 0 && critics <= 100) {
+            TextView rtPill =
+                    buildNameplatePill(
+                            "烂番茄 " + critics + "%",
+                            0xffffb4a2,
+                            reduceTransparency ? 0xe6451b14 : 0x42fa320a,
+                            0x70ff6b4a);
+            rtPill.setTag("detail-rt-rating");
+            nameplateRow.addView(rtPill, new ViewGroup.LayoutParams(-2, -2));
         }
 
         nameplateRow.setVisibility(nameplateRow.getChildCount() > 0 ? View.VISIBLE : View.GONE);

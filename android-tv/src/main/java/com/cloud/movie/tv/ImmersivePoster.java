@@ -4490,6 +4490,8 @@ final class ImmersivePoster extends FrameLayout {
     static void resolveMediaRatings(
             final MainActivity a, final Cms.Video v, final MainActivity.Done<Ratings> onResolved) {
         if (a == null || v == null || onResolved == null) return;
+        final TvWebsiteMetadata policy = TvTmdbArtworkClient.website(a);
+        if (policy.managed && !policy.showDouban) return;
         final Ratings immediate = extractImmediateRatings(v);
         if (immediate.douban >= 2.0 || immediate.rtPercent > 0) {
             try {
@@ -4617,7 +4619,7 @@ final class ImmersivePoster extends FrameLayout {
                                 }
                             }
                         }
-                        if (rt <= 0) {
+                        if (rt <= 0 && !policy.managed && !TvTmdbArtworkClient.website(a).managed) {
                             rt = fetchVerifiedRtPercent(cleanTitle, englishTitle, targetYear);
                         }
                     } catch (Exception ignored) {

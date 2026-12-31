@@ -395,6 +395,9 @@ public final class Cms {
                 doubanId = "",
                 tmdbSeriesId = "",
                 tmdbMovieId = "",
+                tmdbType = "",
+                tmdbId = "",
+                imdbId = "",
                 tvmazeSeriesId = "",
                 imdbSeriesId = "",
                 tvdbSeriesId = "";
@@ -404,6 +407,14 @@ public final class Cms {
         boolean hasPendingLinkNotice;
         // Some search pages only advertise providers, without episode URLs until detail.
         String searchPlayFrom = "";
+
+        boolean hasRatingId() {
+            return !tmdbId.isEmpty()
+                    || !tmdbMovieId.isEmpty()
+                    || !tmdbSeriesId.isEmpty()
+                    || !imdbId.isEmpty()
+                    || !imdbSeriesId.isEmpty();
+        }
     }
 
     static String scoreText(Video v) {
@@ -3961,16 +3972,32 @@ public final class Cms {
                         .replaceAll("<[^>]*>", " ")
                         .replace("&nbsp;", " ")
                         .trim();
-        String providerType = optSafeString(j, "tmdb_type", "");
+        String providerType =
+                optSafeString(
+                                j,
+                                "tmdb_type",
+                                optSafeString(
+                                        j, "vod_tmdb_type", optSafeString(j, "media_type", "")))
+                        .trim();
+        if ("show".equalsIgnoreCase(providerType) || "series".equalsIgnoreCase(providerType))
+            providerType = "tv";
+        if ("movie".equalsIgnoreCase(providerType) || "tv".equalsIgnoreCase(providerType))
+            v.tmdbType = providerType.toLowerCase(Locale.ROOT);
+        // Provider ids can overlap between movies and series. Never guess from vod_id.
+        String external = optSafeString(j, "tmdb_id", optSafeString(j, "vod_tmdb_id", "")).trim();
+        if (external.matches("[1-9][0-9]{0,9}")) v.tmdbId = external;
+        String imdbId = optSafeString(j, "imdb_id", optSafeString(j, "vod_imdb_id", "")).trim();
+        if (imdbId.matches("tt[0-9]{5,12}")) v.imdbId = imdbId;
         String movieIdentity = optSafeString(j, "tmdb_movie_id", "").trim();
         if (movieIdentity.isEmpty() && "movie".equalsIgnoreCase(providerType))
-            movieIdentity = optSafeString(j, "tmdb_id", optSafeString(j, "vod_tmdb_id", "")).trim();
+            movieIdentity = v.tmdbId;
         if (!"tv".equalsIgnoreCase(providerType) && movieIdentity.matches("[1-9][0-9]{0,9}"))
             v.tmdbMovieId = movieIdentity;
         if (!"movie".equalsIgnoreCase(providerType)) {
-            String id = optSafeString(j, "tmdb_series_id", "");
+            String id =
+                    optSafeString(j, "tmdb_series_id", optSafeString(j, "tmdb_tv_id", "")).trim();
             if (id.isEmpty() && "tv".equalsIgnoreCase(providerType)) {
-                id = optSafeString(j, "tmdb_id", optSafeString(j, "vod_tmdb_id", ""));
+                id = v.tmdbId;
             }
             if (id.matches("[1-9][0-9]{0,9}")) v.tmdbSeriesId = id;
             String maze = optSafeString(j, "tvmaze_series_id", "");

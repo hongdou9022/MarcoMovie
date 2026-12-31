@@ -242,3 +242,42 @@ with tempfile.TemporaryDirectory(prefix="tv-playback-ratings-checks-") as tmp:
         cwd=ROOT,
         check=True,
     )
+
+    # Keep lifecycle doubles out of the main checks and the real Android compilation.
+    # Only View dispatch, the activity queues and the station's mutable state are faked.
+    lifecycle = work_dir / "lifecycle"
+    lifecycle.mkdir()
+    doubles = {
+        "android/content/Context.java": "package android.content; public class Context {}",
+        "android/view/View.java": """package android.view;
+public class View {
+    public interface OnAttachStateChangeListener {
+        void onViewAttachedToWindow(View view);
+        void onViewDetachedFromWindow(View view);
+    }
+    private OnAttachStateChangeListener listener;
+    private boolean attached;
+    public boolean isAttachedToWindow(){return attached;}
+    public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listener = l;}
+    public void attach(){attached = true; listener.onViewAttachedToWindow(this);}
+    public void detach(){attached = false; listener.onViewDetachedFromWindow(this);}
+}""",
+        "android/os/Handler.java": """package android.os;
+public class Handler {
+    public final java.util.Queue<Runnable> queue = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    public boolean post(Runnable r){ return queue.add(r); }
+    public void drain(){while (!queue.isEmpty()) queue.remove().run();}
+}""",
+    }
+    paths = []
+    for rel, src in doubles.items():
+        path = lifecycle / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(src, encoding="utf-8")
+        paths.append(str(path))
+    cp = os.pathsep.join(str(p) for p in [lifecycle, extra_cls_dir, *runtime_cp])
+    subprocess.run([str(JDK / ("javac" + SUFFIX)), "-encoding", "UTF-8", "-source", "8",
+                    "-target", "8", "-Xlint:-options", "-cp", cp, "-d", str(lifecycle), *paths,
+                    str(ROOT / "android-tv/tests/TvWebsiteRatingsChecks.java")], check=True)
+    subprocess.run([str(JDK / ("java" + SUFFIX)), "-Dfile.encoding=UTF-8", "-cp", cp,
+                    "com.cloud.movie.tv.TvWebsiteRatingsChecks"], cwd=ROOT, check=True)

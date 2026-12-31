@@ -15,6 +15,8 @@ import org.json.*;
 public class CloudTvClientFlowChecks {
     static volatile CloudTvTvStation.LoginAttempt cancelOnResponse;
     static volatile int revokedReplies;
+    static volatile int mediaRequests, wrongMediaHeader;
+    static volatile String lastMediaTag;
     static int passed, rotations, retries, configRequests, meRequests, claims;
     static volatile String who = "", kind = "", token = "", mode = "";
     static final CountDownLatch entered = new CountDownLatch(1), resume = new CountDownLatch(1);
@@ -31,6 +33,12 @@ public class CloudTvClientFlowChecks {
         String result = "{}";
         try {
             String p = e.getRequestURI().getPath().replace("/api/v2/", "");
+            String capability = e.getRequestHeaders().getFirst("X-CloudTV-Media");
+            if (p.equals("me/media-settings/device")) {
+                if (!"2".equals(capability)) wrongMediaHeader++;
+                mediaRequests++;
+                lastMediaTag = e.getRequestHeaders().getFirst("If-None-Match");
+            } else if (capability != null) wrongMediaHeader++;
             String input = new String(e.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             JSONObject body = input.isEmpty() ? new JSONObject() : new JSONObject(input);
             if (p.equals("auth/login")) {
@@ -156,6 +164,9 @@ public class CloudTvClientFlowChecks {
                 String key = "fixture-key-for-profile-123";
                 if (mode.equals("503")) code = 503;
                 else if (mode.equals("forbid-profile")) code = 403;
+                else if (mode.equals("media-mismatch") && lastMediaTag != null) code = 304;
+                else if (mode.equals("full-profile") && "\"v7-full\"".equals(lastMediaTag))
+                    code = 304;
                 else if (mode.equals("not-modified")
                         && "\"v7\"".equals(e.getRequestHeaders().getFirst("If-None-Match")))
                     code = 304;
@@ -178,9 +189,29 @@ public class CloudTvClientFlowChecks {
                                     .put("revision", 7)
                                     .put("tmdb", tmdb);
 
+                    if (mode.equals("full-profile") || mode.equals("media-mismatch")) {
+                        media.put(
+                                "mdblist",
+                                new JSONObject()
+                                        .put("mode", "enabled")
+                                        .put("apiKey", "fixture-only"));
+                        media.put(
+                                "ratings",
+                                new JSONObject()
+                                        .put("managed", true)
+                                        .put("tmdb", true)
+                                        .put("mdblist", true)
+                                        .put("rotten", false)
+                                        .put("douban", false));
+                    }
                     result = media.toString();
                 }
-                e.getResponseHeaders().set("ETag", "\"v7\"");
+                e.getResponseHeaders()
+                        .set(
+                                "ETag",
+                                mode.equals("full-profile")
+                                        ? "\"v7-full\""
+                                        : mode.equals("media-mismatch") ? "\"new\"" : "\"v7\"");
             } else if (p.equals("me/subscription/config")) {
                 if (mode.equals("delayed")) {
                     entered.countDown();
@@ -586,6 +617,49 @@ public class CloudTvClientFlowChecks {
                     "TV removes its own path suffix once");
             mode = "not-modified";
             check(!s.refreshArtwork(s.generation()), "conditional shared metadata");
+            // Simulate a restart with an older app's encrypted TMDB-only session.
+            android.content.SharedPreferences prefs = c.getSharedPreferences("cloudtv_tv_v2", 0);
+            JSONObject legacy =
+                    new JSONObject(SecureStorage.decrypt(prefs.getString("session", "")));
+            legacy.put("tvMediaTag", legacy.remove("tvMediaTagV2"));
+            prefs.edit().putString("session", SecureStorage.encrypt(legacy.toString())).apply();
+            reset();
+            s = get(c);
+            mode = "full-profile";
+            check(
+                    !s.metadata().managed
+                            && s.refreshArtwork(s.generation())
+                            && lastMediaTag == null,
+                    "legacy ETag bypassed even at same revision");
+            check(
+                    s.metadata().managed
+                            && s.metadata().showTmdb
+                            && s.metadata().showMdb
+                            && !s.metadata().showDouban
+                            && !s.metadata().showRotten
+                            && "fixture-only".equals(s.metadata().mdbCredential),
+                    "administrator ratings policy and MDBList enabled");
+            reset();
+            s = get(c);
+            check(
+                    s.metadata().managed
+                            && !s.refreshArtwork(s.generation())
+                            && "\"v7-full\"".equals(lastMediaTag),
+                    "cold full representation honors its own validator");
+            int beforeMedia = mediaRequests;
+            mode = "media-mismatch";
+            check(
+                    s.refreshArtwork(s.generation())
+                            && mediaRequests == beforeMedia + 2
+                            && lastMediaTag == null
+                            && s.metadata().managed,
+                    "bad 304 retries unconditional with capability");
+            mode = "";
+            check(
+                    s.refreshArtwork(s.generation())
+                            && !s.metadata().managed
+                            && s.metadata().mdbCredential.isEmpty(),
+                    "older station drops stale provider and policy");
             leaseRace();
             driveChecks(s, c);
             reset();
@@ -969,6 +1043,9 @@ public class CloudTvClientFlowChecks {
             s = get(c);
             s.verifyIdentity();
             check(s.name().equals("scanned") && s.deviceId().equals("dev-a"), "cold QR session");
+            check(
+                    wrongMediaHeader == 0 && mediaRequests > 0,
+                    "media capability sent only on device metadata including retries");
             System.out.println(
                     "PASS "
                             + passed

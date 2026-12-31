@@ -83,6 +83,7 @@ final class CloudTvTvReceiver {
                             || session.generation() != signedOut
                             || !session.name().isEmpty()) return;
                     pause(a);
+                    TvRatingBinding.refresh(a);
                     prefsIo.execute(
                             () -> {
                                 if (session.generation() != signedOut
@@ -147,6 +148,8 @@ final class CloudTvTvReceiver {
                             () -> {
                                 if (finished != null) finished.run();
                                 if (!valid(a, g) || gen != s.generation()) return;
+                                if (!drive && (refresh || (manual && success)))
+                                    TvRatingBinding.refresh(a);
                                 if (refresh && drive) {
                                     if (oldCount > 0 || s.drives().size() > 0) {
                                         a.closeEngines();

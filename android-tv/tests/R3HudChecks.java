@@ -549,6 +549,18 @@ public final class R3HudChecks {
         check(
                 hidden[0] == 52 && hidden[1] == 36 && visible[1] == 130,
                 "StartSpecBanner.computeSafeMargins preserves anti-overlap margins");
+        int reserved = PlayerChrome.specSafeTop(0, true, PlayerChrome.logoGravity(0), 118);
+        check(
+                StartSpecBanner.computeSafeMargins(0, reserved, 0, false, 2.0f)[1] == 142
+                        && PlayerChrome.specSafeTop(24, false, PlayerChrome.logoGravity(0), 118)
+                                == 24
+                        && PlayerChrome.specSafeTop(24, true, PlayerChrome.logoGravity(1), 980)
+                                == 24
+                        && PlayerChrome.specSafeTop(24, true, PlayerChrome.logoGravity(2), 980)
+                                == 24
+                        && PlayerChrome.specSafeTop(130, true, PlayerChrome.logoGravity(0), 118)
+                                == 130,
+                "VOD opening spec clears the upper-left title, respects insets and ignores lower logos");
 
         String bannerSrc = readJava("hud/StartSpecBanner.java");
         check(

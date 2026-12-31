@@ -363,9 +363,10 @@ final class TvAccountPage extends Dialog {
             TvWebsiteMetadata value = session.metadata();
             group("网站服务");
             row(MEDIA, "TMDB", "", TvTmdbArtworkClient.statusSummary(a), PURPLE, null);
+            row(MEDIA, "MDBList", "", value.mdbCredential.isEmpty() ? "未启用" : "已启用", PURPLE, null);
             if (!value.credential.isEmpty())
                 row(MEDIA, "资料语言", "", value.languageName(), PURPLE, null);
-            hint("TMDB 由网站管理员统一配置，所有账号共用。可在此查看和刷新。");
+            hint("TMDB、MDBList 和评分显示由网站管理员统一配置，所有账号共用。可在此查看和刷新。");
             syncText = row(9, "刷新网站配置", "", "", TEAL, this::refresh);
             updateLabels();
             hint("This product uses the TMDB API but is not endorsed or certified by TMDB.");
