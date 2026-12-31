@@ -15,6 +15,8 @@ const script = (await build({
 })).outputFiles[0].text;
 const bootstrap = randomBytes(32).toString("hex"), password = randomBytes(20).toString("hex");
 const assets = resolve("dist/admin"), upstream = new Map(), unexpected = [];
+const nested = "https://feed.example.invalid/folder/child";
+let replays = 0;
 const fixture = new Miniflare({
   modules: true, script, compatibilityDate: "2025-11-01", d1Databases: ["DB"],
   durableObjects: { PUBLISHER: {className:"PublishCoordinator", useSQLite:true} },
@@ -22,6 +24,14 @@ const fixture = new Miniflare({
   queueConsumers: { "recycle-fixtures":{maxBatchSize:1,maxBatchTimeout:0} },
   bindings: {STAGE:"local", BOOTSTRAP_SECRET:bootstrap, CATALOG_KEY:randomBytes(32).toString("base64")},
   outboundService(req) {
+    if (req.url===nested) {
+      const headers={etag:'"nested-v1"'};
+      if (req.headers.get("if-none-match")===headers.etag) {
+        replays++;
+        return new Response(null,{status:304,headers});
+      }
+      return Response.json(upstream.get(nested),{headers});
+    }
     if (upstream.has(req.url)) return Response.json(upstream.get(req.url));
     unexpected.push(new URL(req.url).origin);
     return new Response(null,{status:404});
@@ -291,6 +301,64 @@ async function exerciseApi() {
   return {feedId:b,orphanId};
 }
 
+async function checkMediaTypes(feedId) {
+  const directory="https://feed.example.invalid/directory";
+  const shared={key:"same",name:"同名",type:0};
+  upstream.set(directory,{urls:[{url:"./folder/child"}]});
+  upstream.set(nested,{video:{logo:"./logo",sites:[{...shared,api:"./dual"}],lives:[{...shared,url:"./dual"}]}});
+  const source=await collected({name:"混合订阅",url:directory,denylist:"同名",liveDenylist:"同名",includeList:"同名"});
+  const lines=async()=> (await catalog()).items.filter(i=>i.feedId===source);
+  const first=await lines();
+  assert.deepEqual(first.map(i=>!!i.live),[false],"pinning VOD cannot admit the live namesake");
+  const pin=async fields=>waitRun((await api("admin/feeds/"+source,admin,fields,"PATCH")).data.runId);
+  await pin({includeList:"",liveIncludeList:"同名"});
+  const second=await lines();
+  assert.deepEqual(second.map(i=>!!i.live),[true],"pinning live cannot admit the VOD namesake");
+  await pin({includeList:"同名"});
+  assert.ok(replays>=2,"nested body revalidated on both rule changes");
+  assert.deepEqual((await lines()).map(i=>i.id).sort(),[first[0].id,second[0].id].sort());
+
+  // Simulate pre-existing rows with only the persisted fields. Their identities
+  // intentionally say nothing about media type. The URLs are all synthetic.
+  const origin="https://media.example.invalid/", logo=origin+"logo";
+  const old=[
+    {name:"FixtureAlpha",url:origin+"a",logo,type:0},
+    {name:"合成直播",url:origin+"b",logo,ua:"Fixture/1",type:0},
+    {name:"合成直播",api:origin+"b",type:0},
+  ];
+  await db.batch(old.map((payload,i)=>db.prepare(
+    "INSERT INTO lines(id,kind,feed_id,identity,name,payload,enabled,ordinal) VALUES(?,'subscription_lines',?,?,?,?,1,0)")
+    .bind("legacy-"+i,feedId,"old-"+i,payload.name,JSON.stringify(payload))));
+  const manual=(await api("admin/custom-lines",admin,{live:{name:"手工同名",type:0,url:origin+"paired"}})).data.id;
+  const custom=(await api("admin/custom-lines",admin,{site:{name:"手工同名",type:0,api:origin+"paired"}})).data.id;
+  await api("admin/custom-lines/"+manual,admin,{site:old[2]},"PATCH",409);
+  const backup=(await api("admin/backup",admin)).data;
+  const preview=(await api("admin/backup/import",admin,{backup,mode:"merge"})).data;
+  assert.ok(preview.counts.lives.skipped>=4&&preview.counts.managedLines.skipped>=2);
+  find(backup.lines,"legacy-0").payload={name:old[0].name,type:0,api:origin+"a"};
+  await api("admin/backup/import",admin,{backup,mode:"update"},"POST",409);
+  for (const who of [admin,vip]) {
+    const {items}=await catalog(who);
+    for(const [id,kind,live] of [["legacy-0","subscription_lines",true],["legacy-1","subscription_lines",true],
+      ["legacy-2","subscription_lines",false],[manual,"custom_lines",true],[custom,"custom_lines",false]]) {
+      const item=find(items,id);
+      assert.deepEqual([item.category,!!item.live,item.effective],[kind,live,true]);
+    }
+  }
+  for(const [who,target] of [[phone,"default"],[tv,"default"],[personal,"personal"]]) {
+    const {sites,lives}=(await publish(who,target)).data;
+    assert.ok(sites.every(x=>x.api&&!x.url)&&lives.every(x=>x.url&&!x.api&&!x.ctAlternates));
+    const byId=(arr,id)=>arr.find(x=>x.key==="ct_"+id);
+    old.forEach((payload,i)=>assert.deepEqual(byId(i===2?sites:lives,"legacy-"+i),{...payload,key:"ct_legacy-"+i}));
+    assert.equal(byId(sites,first[0].id).api,"https://feed.example.invalid/folder/dual");
+    assert.equal(byId(lives,second[0].id).url,byId(sites,first[0].id).api);
+    assert.equal(byId(lives,second[0].id).logo,"https://feed.example.invalid/folder/logo");
+    assert.equal(byId(sites,custom).api,byId(lives,manual).url);
+    assert.equal(byId(sites,custom).ctAlternates,undefined);
+  }
+  console.log("PASS nested replay, isolated pins, legacy rows, same-name and dual-purpose device snapshots");
+}
+
 async function seedLists(feedId) {
   // Real list actions run through HTTP. Only the additional scroll distance uses direct fixture data.
   for (const category of ["sites","subscription_lines","custom_lines","live"]) {
@@ -317,7 +385,7 @@ async function confirm(page,path,method) {
   await dialog(page).waitFor({state:"hidden"});
 }
 async function open(page,section) {
-  const title={sites:"影视站",subscription_lines:"托管线路",custom_lines:"自定义线路",live:"直播源","recycle-bin":"回收站"};
+  const title={sites:"影视站",subscription_lines:"托管线路",custom_lines:"自定义线路",live:"直播源",preview:"订阅预览","recycle-bin":"回收站"};
   const narrow=page.viewportSize().width<=860;
   const drawer=page.getByRole("dialog",{name:"导航",exact:true});
   if(narrow){
@@ -400,15 +468,11 @@ async function stableSwitch(page,id,control,endpoint,conflict=false) {
   },selector);
   assert.ok(before[0]+before[2]>600,"toggle below the fold");
   if (page.viewportSize().width<500) {
-    // The compact catalog now fits each row into a card. Live sources still
-    // use a horizontally scrolling table, including at the same viewport.
-    if (id.startsWith("scroll-custom_lines-")) {
-      assert.equal(before[3],0,"catalog cards must not require horizontal scrolling");
-      assert.ok(await button.evaluate(el=>{
-        const table=el.closest(".table-scroll"),row=el.closest("tr");
-        return getComputedStyle(row).display==="grid" && table.scrollWidth<=table.clientWidth+1;
-      }),"compact catalog actions fit without clipping");
-    } else assert.ok(before[3]>0,"live table horizontal scrolling exercised");
+    assert.equal(before[3],0,"VOD and live cards must not require horizontal scrolling");
+    assert.ok(await button.evaluate(el=>{
+      const table=el.closest(".table-scroll"),row=el.closest("tr");
+      return getComputedStyle(row).display==="grid" && table.scrollWidth<=table.clientWidth+1;
+    }),"compact catalog actions fit without clipping");
   }
   await page.route("**/api/v2/**",delay);
   try{
@@ -489,6 +553,68 @@ async function rapidVipSwitches(page,control) {
   }
 }
 
+async function checkMediaLists(page,who) {
+  const {items}=await catalog(who);
+  for(const section of ["subscription_lines","custom_lines","live"]) {
+    const expected=items.filter(i=>section==="live"?i.live:!i.live&&i.category===section).map(i=>i.id).sort();
+    await open(page,section);
+    await row(page,expected[0]).waitFor();
+    const ids=await page.locator("tr[data-item-id]").evaluateAll(rows=>rows.map(r=>r.dataset.itemId).sort());
+    assert.deepEqual(ids,expected,section+" exact row membership");
+    assert.equal(await page.locator(".page-title .count").innerText(),String(expected.length));
+    await page.getByRole("checkbox",{name:"勾选全部所见条目"}).check();
+    assert.equal(await page.locator(".selection-bar b").innerText(),"已选 "+expected.length+" 项");
+    if(section==="live"&&who===admin) {
+      await page.locator('[data-action="batch"]').click();
+      await page.getByText(/手工添加和采集的直播源需分批操作/).waitFor();
+      assert.equal(await dialog(page).count(),0);
+    }
+    await page.getByRole("button",{name:"清空选择",exact:true}).click();
+    if(section!=="live"&&who===vip) {
+      await page.getByRole("button",{name:"分类设置"}).click();
+      const streams=items.filter(i=>i.category===section&&i.live).length;
+      await dialog(page).getByText(expected.length+" 条点播线路和 "+streams+" 个直播源",{exact:false}).waitFor();
+      await dialog(page).getByRole("button",{name:"关闭弹窗",exact:true}).click();
+    }
+  }
+  const managed=row(page,"legacy-0");
+  if(who===admin) {
+    await page.getByLabel("筛选采集来源").selectOption("subscription_lines");
+    assert.equal(await row(page,"scroll-live-6").count(),0);
+    assert.equal(await managed.getByRole("button",{name:"管理采集来源"}).count(),1);
+    assert.equal(await managed.getByRole("button",{name:"编辑"}).count(),0);
+    await managed.getByRole("checkbox").check();
+    await page.locator('[data-action="batch"]').click();
+    await dialog(page).waitFor();
+    assert.equal(await dialog(page).getByRole("button",{name:/移入回收站|删除所选/}).count(),0);
+    await dialog(page).getByLabel("修改优先级").check();
+    await dialog(page).getByLabel("批量优先级").fill("37");
+    await confirm(page,"admin/catalog/batch","PATCH");
+    assert.equal(find((await catalog()).items,"legacy-0").priority,37);
+  } else {
+    const follow=managed.locator('[data-switch="follow"]');
+    await submit(page,"me/follow","PUT",()=>follow.click());
+    await managed.locator('[data-switch="follow"][aria-checked="false"]').waitFor();
+    for(const id of ["legacy-1","scroll-live-6"])await row(page,id).getByRole("checkbox").check();
+    await page.locator('[data-action="batch"]').click();
+    await dialog(page).getByLabel("修改沿用管理员设置").check();
+    await confirm(page,"me/follow/batch","PATCH");
+    const mine=(await catalog(vip)).items;
+    for(const id of ["legacy-0","legacy-1","scroll-live-6"])assert.equal(find(mine,id).following,false);
+    assert.equal(find(mine,"legacy-2").following,true);
+  }
+  await publish(who===admin?tv:personal,who===admin?"default":"personal");
+  await open(page,"preview");
+  await page.getByLabel("搜索订阅线路").fill("合成直播");
+  for (const [kind,type] of [["subscription_lines","XML"],["live","直播"]]) {
+    await page.getByLabel("订阅分类").selectOption(kind);
+    const result=page.getByRole("row").filter({hasText:"合成直播"});
+    assert.equal(await result.count(),1);
+    assert.equal(await result.getByRole("cell").nth(4).innerText(),type);
+  }
+  console.log("PASS Edge "+(who===admin?"admin":"VIP")+" VOD/live list membership, totals, selection, ownership and preview");
+}
+
 async function browserChecks({feedId,orphanId}) {
   await seedLists(feedId);
   const {chromium}=await import("playwright-core");
@@ -512,6 +638,8 @@ async function browserChecks({feedId,orphanId}) {
       await page.getByRole("heading",{name:"影视站",exact:true}).first().waitFor();
     }
     await login("owner");
+    await checkMediaLists(page,admin);
+    await open(page,"sites");
     for (const category of ["sites","subscription_lines","custom_lines","live"]) {
       if(category==="custom_lines")await page.setViewportSize({width:390,height:820});
       if(category!=="sites")await open(page,category);
@@ -519,14 +647,14 @@ async function browserChecks({feedId,orphanId}) {
       const filter=page.getByRole("searchbox").first();
       await filter.fill("滚动测试");
       const chosen=row(page,id).getByRole("checkbox");
-      if (category!=="live")await chosen.check();
+      await chosen.check();
       if(category==="sites")await stableSwitch(page,id,"enable","admin/defaults",true);
       await stableSwitch(page,id,"enable","admin/defaults");
       assert.equal(find((await catalog()).items,id).enabled,false);
       await stableSwitch(page,id,"enable","admin/defaults");
       assert.equal(find((await catalog()).items,id).enabled,true);
       assert.equal(await filter.inputValue(),"滚动测试");
-      if (category!=="live")assert.ok(await chosen.isChecked(),"selection survives both switches");
+      assert.ok(await chosen.isChecked(),"selection survives both switches");
     }
     console.log("PASS Edge desktop and narrow list switches preserve view, table scroll, row geometry, selection and filter");
 
@@ -551,6 +679,7 @@ async function browserChecks({feedId,orphanId}) {
     await archived(page,stream).waitFor();
     assert.equal(await page.locator("[data-recycle-id]").count(),1);
     await archived(page,stream).locator('[data-action="restore"]').click();
+    await dialog(page).getByText(/还原到直播源/).waitFor();
     await confirm(page,urlFor(stream)+"/restore","POST");
     await archived(page,stream).waitFor({state:"detached"});
     assert.equal(find((await catalog()).items,stream).live,true);
@@ -577,6 +706,7 @@ async function browserChecks({feedId,orphanId}) {
     await page.getByRole("button",{name:"账户菜单",exact:true}).click();
     await page.getByRole("button",{name:"退出登录",exact:true}).click();
     await login("personal");
+    await checkMediaLists(page,vip);
     assert.equal(await page.locator('[data-page="recycle-bin"]').count(),0);
     await open(page,"subscription_lines");
     const id="scroll-subscription_lines-32";
@@ -600,6 +730,7 @@ async function browserChecks({feedId,orphanId}) {
 try {
   await initialize();
   const state=await exerciseApi();
+  await checkMediaTypes(state.feedId);
   if(process.argv.includes("--browser"))await browserChecks(state);
   assert.deepEqual(unexpected,[],"fixture never reaches external sites");
   console.log("PASS recycle and selection integration, "+requests+" isolated requests");

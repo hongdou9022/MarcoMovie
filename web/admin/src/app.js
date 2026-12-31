@@ -10,10 +10,10 @@ import "./style.css";
 const pages = {
  sites:{name:"影视站",route:"sites",desc:"维护手工添加的影视站，集中管理启用状态、优先级与标签。"},
  feeds:{name:"采集来源",route:"feeds",desc:"管理从哪里抓取片源，查看采集结果。"},
- subscription_lines:{name:"托管线路",desc:"采集生成的线路随账号同步。来源内容只读，可管理启用、优先级、标签与备注。"},
- custom_lines:{name:"自定义线路",route:"custom-lines",desc:"单独管理手工维护的线路，不影响采集结果。"},
- live:{name:"直播源",route:"custom-lines",desc:"管理公开播放列表。手工源归在自定义线路，采集源跟随所属订阅更新。"},
- "recycle-bin":{name:"回收站",desc:"这里保留手动移除的自定义线路和直播源，以及采集更新时移除的线路。可还原到原位置，或将采集线路转为自定义线路。"},
+ subscription_lines:{name:"托管线路",desc:"管理采集的点播线路。来源内容只读，可管理启用、优先级、标签与备注。"},
+ custom_lines:{name:"自定义线路",route:"custom-lines",desc:"管理手工维护的点播线路，不影响采集结果。"},
+ live:{name:"直播源",route:"custom-lines",desc:"管理手工添加和采集的公开播放列表。采集源跟随所属订阅更新。"},
+ "recycle-bin":{name:"回收站",desc:"保留手动移除的点播线路和直播源，以及采集更新时移除的条目。可以还原到原位置，或改为手工维护。"},
  preview:{name:"订阅预览",desc:"按客户端接收的顺序查看当前账号已发布的线路。"},
  metadata:{name:"影视元数据",desc:"所有大会员统一沿用这里的影视资料、剧照与评分设置。Android 客户端登录或刷新网站订阅后生效。"},
  drives:{name:"网盘配置",desc:"凭证仅同步到当前大会员账号绑定的 Android 手机、平板和电视。其他账号无法获取，设备原有凭证不会上传。"},
@@ -232,7 +232,7 @@ createApp({
     if(a!==epoch||ticket!==loadTicket||p!==page.value)return;
     const restore=keepList&&rememberList();
     catalog.value=result[0];other.value=result[1];sub.value=result[2];snapshot.value=result[3];
-    const available=new Set(catalog.value.items.filter(i=>i.category===p).map(i=>i.id));picked.value=picked.value.filter(id=>available.has(id));
+    const available=new Set(rowsFor(p).map(i=>i.id));picked.value=picked.value.filter(id=>available.has(id));
     if(restore){await nextTick();if(a===epoch&&ticket===loadTicket&&p===page.value)restore()}
   }
   function friendly(err){
@@ -271,7 +271,11 @@ createApp({
   // A row write never puts the whole workspace in its loading state. Serialize
   // writes so each member change receives the preceding change's modeRevision.
   const pendingRows=reactive(new Map());
-  const currentItem=item=>catalog.value.items.find(i=>i.id===item.id&&i.category===item.category);
+  // The API category identifies ownership for selections and edits. Live rows
+  // have their own view regardless of whether they were collected or added.
+  const viewOf=i=>i.live?"live":i.category;
+  const rowsFor=k=>catalog.value.items.filter(i=>viewOf(i)===k);
+  const currentItem=item=>catalog.value.items.find(i=>i.id===item.id&&i.category===item.category&&viewOf(i)===viewOf(item));
   let rowQueue=Promise.resolve(),running=false;
   function enqueueSwitch(item,type,save){
     if(running||busy.value||modalBusy.value||pendingRows.has(item.id))return;
@@ -411,6 +415,8 @@ createApp({
   const scopeDialog=(k)=>openModal(k?"分类设置 · "+pages[k].name:"客户端同步设置",()=>{
    const s=unwrap(k?"category":"global",k);
    return [h("p",{class:"lead"},"这些操作会更新整个"+(k?"分类":"账号")+"，不受当前筛选或勾选限制。只想改所选项目时请用「批量操作」。"),
+    k==="subscription_lines"||k==="custom_lines"?h("p","此分类包括"+(k==="subscription_lines"?"采集":"手工添加")+"的 "+
+      rowsFor(k).length+" 条点播线路和 "+rowsFor("live").filter(i=>i.category===k).length+" 个直播源。只改点播时，请在列表勾选后使用「批量操作」。"):null,
     h("p","正在沿用 "+(s.following||0)+" / "+(s.total||0)+" 项。"+
      (k?"新增项目："+(s.newItemsFollow?"沿用管理员设置":"独立设置"):"")),
     h("div",{class:"actions-inline"},[true,false].map(on=>button(on?"全部沿用管理员设置":"全部改为独立设置",()=>{
@@ -432,11 +438,13 @@ createApp({
      disabled?"正在沿用管理员设置。关闭沿用后可独立启停。":"切换启用状态"
    }),type==="follow"?h("small",on?"沿用":"独立"):null]);
   }
-  const selectedRows=k=>catalog.value.items.filter(i=>i.category===k&&picked.value.includes(i.id));
+  const selectedRows=k=>rowsFor(k).filter(i=>picked.value.includes(i.id));
   async function refreshTags(){tags.value=await req("admin/tags")}
   async function batch(k){
    const account=epoch,selected=selectedRows(k);if(!selected.length)return;
    const admin=isAdmin.value,b=reactive({en:false,enabled:"on",fp:false,follow:"off",pri:false,priority:"",rm:false,rmMode:"set",remark:"",ta:false,taMode:"add",ids:[]});
+   const category=selected[0].category;
+   if(admin&&selected.some(i=>i.category!==category))throw Error("请按来源筛选，手工添加和采集的直播源需分批操作。");
    if(admin)await refreshTags();
    if(epoch!==account||k!==page.value)return;
    const summary=selected.length>12?selected.slice(0,12).map(x=>x.name).join("、")+" 等 "+selected.length+" 项":selected.map(x=>x.name).join("、");
@@ -446,7 +454,7 @@ createApp({
    const changing=()=>b.en||b.fp||b.pri||b.rm||b.ta;
    return openModal("批量操作 · "+pages[k].name,()=>[
      h("div",{class:"selection-summary"},[h("b","已选 "+selected.length+" 项"),h("span","未勾选的字段保持原样")]),
-     h("p",{class:"lead"},admin?(k==="subscription_lines"?"托管内容只读，仅可修改启用和元数据。":"一次提交多个字段，不影响其它条目。"):
+     h("p",{class:"lead"},admin?(category==="subscription_lines"?"托管内容只读，仅可修改启用和元数据。":"一次提交多个字段，不影响其它条目。"):
        "如果所选仍包含沿用项，整批启停不会执行。可同时勾选「沿用管理员设置」，选「独立设置」，再提交启停。"),
      grid([
       part("启用","en",select(b.enabled,v=>b.enabled=v,[["on","启用"],["off","关闭"]],{disabled:!b.en,"aria-label":"批量启用状态"}),"设定所选项目的启用状态。"),
@@ -465,11 +473,11 @@ createApp({
    ],async()=>{
     if(!changing())throw Error("请先勾选需要修改的字段。");
     if(selected.length>1000)throw Error("每批最多修改 1,000 项，请缩小选择范围。");
-    const selectedIds=selected.map(i=>i.id),current=new Map(catalog.value.items.filter(i=>i.category===k).map(i=>[i.id,i]));
-    if(selectedIds.some(id=>!current.has(id)))throw Error("catalog_changed · 所选条目已变更，请重新选择。");
-    const items=selected.map(i=>({category:k,itemId:i.id}));
+    const selectedIds=selected.map(i=>i.id),current=new Map(rowsFor(k).map(i=>[i.id,i]));
+    if(selected.some(i=>current.get(i.id)?.category!==i.category))throw Error("catalog_changed · 所选条目已变更，请重新选择。");
+    const items=selected.map(i=>({category:i.category,itemId:i.id}));
     if(admin){
-      const body={category:k,ids:selectedIds};
+      const body={category,ids:selectedIds};
       if(b.en)body.enabled=b.enabled==="on";
       if(b.pri){const n=Number(b.priority);if(!b.priority||!Number.isInteger(n)||n<0)throw Error("优先级必须是非负整数。");body.priority=n}
       if(b.rm){if(b.rmMode==="set"&&!b.remark.trim())throw Error("请填写备注，或选「清空备注」。");body.remark=b.rmMode==="clear"?"":b.remark.trim()}
@@ -485,10 +493,10 @@ createApp({
     }
     if(epoch!==account)return;
     await load({keepList:true});if(epoch===account)notice.value="已应用至 "+selected.length+" 项";
-   },{wide:true,confirm:"应用修改",disabled:()=>!changing(),extra:()=>admin&&k!=="subscription_lines"?button(canRecycle(k)?"移入回收站…":"删除所选…",()=>{closeModal();remove(k,selected)},{class:"danger",disabled:modalBusy.value}):null});
+   },{wide:true,confirm:"应用修改",disabled:()=>!changing(),extra:()=>admin&&category!=="subscription_lines"?button(canRecycle(k)?"移入回收站…":"删除所选…",()=>{closeModal();remove(k,selected)},{class:"danger",disabled:modalBusy.value}):null});
   }
   async function remove(k,items){
-   const route=pages[k].route;if(!isAdmin.value||!route||!items.length)return;
+   const route=pages[k].route;if(!isAdmin.value||!route||!items.length||items.some(i=>i.category==="subscription_lines"))return;
    const account=epoch,recycle=canRecycle(k),action=recycle?"移入回收站":"删除";
    const title=recycle?"移入回收站":action+pages[k].name;
    const labels=items.length>12?items.slice(0,12).map(i=>i.name).join("、")+" 等 "+items.length+" 项":items.map(i=>i.name).join("、");
@@ -525,22 +533,27 @@ createApp({
    ]);
   }
   function itemTable(k){
-   const admin=isAdmin.value,editable=admin&&Boolean(pages[k].route),all=catalog.value.items.filter(i=>i.category===k),q=query.value.trim().toLowerCase(),
-    list=all.filter(i=>(!q||[i.name,i.remark,...(i.tags||[])].some(v=>String(v||"").toLowerCase().includes(q)))&&
-        (!source.value||i.feedId===source.value)&&(!tag.value||(i.tags||[]).includes(tag.value))&&(status.value===""||Boolean(i.enabled)===(status.value==="on")));
+   const live=k==="live",showSource=live||k==="subscription_lines";
+   const feedRows=rowsFor("feeds"),feeds=new Map(feedRows.map(i=>[i.id,i]));
+   const matchesSource=i=>!source.value||i.feedId===source.value||(live&&source.value===i.category);
+   const admin=isAdmin.value,editable=admin&&Boolean(pages[k].route),all=rowsFor(k),q=query.value.trim().toLowerCase(),
+    list=all.filter(i=>(!q||[i.name,i.remark,feeds.get(i.feedId)?.name,...(i.tags||[])].some(v=>String(v||"").toLowerCase().includes(q)))&&
+        matchesSource(i)&&(!tag.value||(i.tags||[]).includes(tag.value))&&(status.value===""||Boolean(i.enabled)===(status.value==="on")));
    const rank=i=>i.priority??i.ordinal??0;
    if(admin)list.sort((a,b)=>(rank(a)-rank(b))*(descending.value?-1:1));
    const marks=new Map(all.map((i,index)=>[i.id,index]));
    const chosen=selectedRows(k),visiblePicked=list.filter(i=>picked.value.includes(i.id)).length;
-   const feeds=new Map(catalog.value.items.filter(i=>i.category==="feeds").map(i=>[i.id,i]));
    const knownTags=[...new Set(all.flatMap(x=>x.tags||[]))].sort((a,b)=>a.localeCompare(b,"zh-CN"));
    return h("section",{class:["catalog",admin?"admin-catalog":"member-catalog",editable?"editable":""]},[
     h("div",{class:"toolbar"},[
-      search(query.value,v=>query.value=v,"搜索名称、标签或备注","筛选名称"),
+      search(query.value,v=>query.value=v,showSource?"搜索名称、来源、标签或备注":"搜索名称、标签或备注",live?"筛选直播源":"筛选名称"),
       select(status.value,v=>status.value=v,[["","全部状态"],["on","已启用"],["off","已关闭"]],{"aria-label":"筛选状态"}),
-      k==="subscription_lines"?select(source.value,v=>source.value=v,[["","全部采集来源"],...catalog.value.items.filter(i=>i.category==="feeds").map(i=>[i.id,i.name])],{"aria-label":"筛选采集来源"}):null,
+      showSource?select(source.value,v=>source.value=v,[["",live?"全部来源":"全部采集来源"],
+        ...(live?[["custom_lines","手工添加"],["subscription_lines","全部采集来源"]]:[]),
+        ...feedRows.map(i=>[i.id,i.name])],{"aria-label":"筛选采集来源"}):null,
       select(tag.value,v=>tag.value=v,[["","全部标签"],...knownTags.map(t=>[t,t])],{"aria-label":"筛选标签",disabled:!knownTags.length}),
-      h("span",{class:"muted",role:"status"},(list.length===all.length?"共 ":"筛选出 ")+list.length+" 项 · "+list.filter(x=>x.enabled).length+" 项启用"),
+      h("span",{class:"muted",role:"status"},live?list.filter(i=>i.effective).length+" / "+list.length+" 个源生效":
+        (list.length===all.length?"共 ":"筛选出 ")+list.length+" 项 · "+list.filter(x=>x.enabled).length+" 项启用"),
     ]),
     chosen.length?h("div",{class:"selection-bar","aria-label":"批量操作工具栏"},[
        h("b","已选 "+chosen.length+" 项"),h("span",{class:"muted"},"当前显示 "+visiblePicked+" 项已选 · 全选只勾选当前筛选"),
@@ -550,26 +563,27 @@ createApp({
     table([
        check(Boolean(list.length&&visiblePicked===list.length),on=>selectAll(list,on),{"aria-label":"勾选全部所见条目",disabled:!list.length,indeterminate:visiblePicked>0&&visiblePicked<list.length}),
        titleText(k),...(admin?[button(["优先级",icon("arrow",16)],()=>descending.value=!descending.value,
-        {class:["sort",descending.value?"desc":""],title:descending.value?"切换为升序":"切换为降序"})]:[]),k==="feeds"?"标签 / 更新结果":k==="subscription_lines"?"来源 / 标签":"标签 / 备注","启用",
+        {class:["sort",descending.value?"desc":""],title:descending.value?"切换为升序":"切换为降序"})]:[]),k==="feeds"?"标签 / 更新结果":showSource?"来源 / 标签":"标签 / 备注","启用",
        ...(!admin?["沿用管理员设置"]:[]),...(editable?["操作"]:[])
     ],list.map(i=>{
-       const update=feedRuns[i.id],origin=k==="subscription_lines"?(feeds.get(i.feedId)?.name||"采集来源"):"";
+       const update=feedRuns[i.id],origin=showSource?(i.category==="custom_lines"?"手工添加":feeds.get(i.feedId)?.name||"采集来源"):"";
        const tagsList=(i.tags||[]).map(x=>badge(x));
        return {key:i.id,attrs:{"data-item-id":i.id},cells:[
         check(picked.value.includes(i.id),on=>selectAll([i],on),{"aria-label":"选中 "+i.name}),
-        h("div",{class:"item-name"},[itemIcon(marks.get(i.id)),h("div",[h("b",i.name),i.live?h("small","直播"):null])]),
+        h("div",{class:"item-name"},[itemIcon(marks.get(i.id)),h("div",[h("b",i.name)])]),
         ...(admin?[i.priority??i.ordinal??"—"]:[]),
         h("div",{class:"item-notes"},[origin?h("small",origin):null,tagsList.length?h("div",{class:"tag-wall"},tagsList):null,i.remark?h("small",i.remark):null,inactiveReason(i,feeds),
          k==="feeds"&&admin&&update?h("small",{role:"status"},update.message):null]),
         switchButton(i,"enable",i.enabled,toggle(i),!admin&&i.following),
-        ...(!admin?[switchButton(i,"follow",i.following,updateScope("item",!i.following,k,i.id))]:[]),
-        ...(editable?[rowActions(k,i,run(()=>editCurrent(k,i),{quiet:true}),
+        ...(!admin?[switchButton(i,"follow",i.following,updateScope("item",!i.following,i.category,i.id))]:[]),
+        ...(editable?[i.category==="subscription_lines"?button("管理采集来源",choose("feeds"),{class:"quiet"}):rowActions(k,i,run(()=>editCurrent(k,i),{quiet:true}),
           k==="feeds"?button(update?.pending?"更新中…":"立即更新",()=>void refreshFeed(i),{class:"quiet",disabled:update?.pending}):null)]:[])
        ]};
     }),all.length?"没有匹配的条目，请调整搜索或筛选条件。":h("div",{class:"empty-state"},[
       icon(k,32),h("b","暂无"+titleText(k)),h("span",admin?(k==="subscription_lines"?"采集来源更新后，托管线路会出现在这里。":"点击「新增"+titleText(k)+"」添加第一项。"):"管理员添加后，可以在这里管理启用状态。")
     ])),
-    !admin?h("div",{class:"panel-foot"},"关闭沿用时保留当前值，再独立启停。"):null
+    live?h("div",{class:"panel-foot"},"发布后在客户端刷新网站订阅，打开「直播」即可选台。"):
+      !admin?h("div",{class:"panel-foot"},"关闭沿用时保留当前值，再独立启停。"):null
    ]);
   }
 
@@ -604,28 +618,7 @@ createApp({
     try{let {runId}=await req("admin/feeds/"+enc(i.id)+"/refresh","POST",{});if(account===epoch)await pollFeed(i.id,runId)}
     catch(e){if(account===epoch)feedRuns[i.id]={pending:false,message:friendly(e)}}
   }
-  function livePage(){
-   const admin=isAdmin.value,all=catalog.value.items.filter(i=>i.live),q=query.value.trim().toLowerCase();
-   const feeds=new Map(catalog.value.items.filter(i=>i.category==="feeds").map(i=>[i.id,i]));
-   const rows=all.filter(i=>!q||[i.name,feeds.get(i.feedId)?.name].some(v=>String(v||"").toLowerCase().includes(q)))
-     .sort((a,b)=>(a.priority??0)-(b.priority??0)||a.name.localeCompare(b.name,"zh-CN"));
-   return section(null,[
-    h("div",{class:"toolbar"},[search(query.value,v=>query.value=v,"按名称或采集来源搜索","筛选直播源"),
-     h("span",{class:"muted"},all.filter(i=>i.effective).length+" / "+all.length+" 个源生效")]),
-    table(["直播源","来源",...(admin?["优先级"]:[]),"启用",...(admin?["操作"]:["沿用管理员设置"])],rows.map(i=>({
-      key:i.id,attrs:{"data-item-id":i.id},cells:[
-       h("div",{class:"item-notes"},[h("b",i.name),inactiveReason(i,feeds)]),
-       i.feedId?feeds.get(i.feedId)?.name||"采集来源":"手工添加",...(admin?[i.priority]:[]),
-       switchButton(i,"enable",i.enabled,toggle(i),!admin&&i.following),
-       admin?(i.feedId?button("管理采集来源",choose("feeds"),{class:"quiet"}):rowActions("live",i,run(()=>editCurrent("live",i),{quiet:true})))
-        :switchButton(i,"follow",i.following,updateScope("item",!i.following,i.category,i.id))
-      ]
-    })),q?"没有匹配的直播源。":"暂无直播源。可添加公开播放列表，或从含 lives 的订阅采集。"),
-    h("div",{class:"panel-foot"},"发布后在客户端刷新网站订阅，打开「直播」即可选台。")
-   ]);
-  }
-
-  const recycledSource=i=>i.kind==="custom_lines"?"自定义线路":
+  const recycledSource=i=>i.kind==="custom_lines"?"手工添加":
     (i.feedName||"采集来源")+(i.feedAvailable?"":"（来源已删除）");
   function recyclePage(){
     const items=other.value.items;
@@ -638,7 +631,7 @@ createApp({
       h("div",{class:"toolbar recycle-filters"},[
         input(query.value,v=>query.value=v,{type:"search",placeholder:"搜索名称、来源、标签或备注","aria-label":"搜索回收站"}),
         select(status.value,v=>status.value=v,[["","全部类型"],["vod","点播"],["live","直播"]],{"aria-label":"筛选类型"}),
-        select(source.value,v=>source.value=v,[["","全部来源"],["subscription_lines","采集线路"],["custom_lines","自定义线路"]],{"aria-label":"筛选来源"}),
+        select(source.value,v=>source.value=v,[["","全部来源"],["subscription_lines","采集来源"],["custom_lines","手工添加"]],{"aria-label":"筛选来源"}),
         h("span",{class:"muted",role:"status"},"显示 "+rows.length+" / "+items.length+" 项")
       ]),
       rows.length?h("ul",{class:"recycle-list","aria-label":"已移除的线路"},rows.map(i=>
@@ -670,16 +663,17 @@ createApp({
   function recycleDialog(i,restore){
     if(!isAdmin.value||page.value!=="recycle-bin")return;
     const account=epoch,managed=i.kind==="subscription_lines",asCustom=ref(managed&&!i.feedAvailable);
+    const customName=i.live?"手工直播源":"自定义线路";
     const path="admin/recycle-bin/"+enc(i.id),title=(restore?"还原":"永久删除")+(i.live?"直播源":"点播线路");
     return openModal(title,()=>[
       h("div",{class:"recycle-target"},[h("b",i.name),h("small",recycledSource(i))]),
       !restore?h("p","将从回收站永久删除这条线路及其配置。删除后无法还原。"):null,
       restore&&managed?h("label",{class:"row-switch"},[
         check(asCustom.value,v=>asCustom.value=v,{"data-action":"as-custom",disabled:!i.feedAvailable||modalBusy.value}),
-        "转为自定义线路"
+        "转为"+customName
       ]):null,
-      restore?h("p",{class:"lead"},!managed?"还原到自定义线路，保留移除前的启用状态和优先级。":
-        asCustom.value?(i.feedAvailable?"":"原采集来源已删除，")+"还原后将作为自定义线路独立保留，不随采集来源更新。":
+      restore?h("p",{class:"lead"},!managed?"还原到"+(i.live?"直播源":"自定义线路")+"，保留移除前的启用状态和优先级。":
+        asCustom.value?(i.feedAvailable?"":"原采集来源已删除，")+"还原后将作为"+customName+"独立保留，不随采集来源更新。":
         "将还原到原采集来源。如果上游不再提供这条线路或筛选规则不匹配，下次更新时仍可能被移入回收站。"):null
     ],async()=>{
       if(account!==epoch||!isAdmin.value||page.value!=="recycle-bin")return;
@@ -690,7 +684,7 @@ createApp({
       }catch(e){
         if(account!==epoch)return;
         if(asCustom.value&&/^(?:unpublishable_site|invalid_live)\b/.test(e.message))
-          throw Error("这条线路不符合自定义线路的地址要求，无法转为自定义线路。原记录仍保留在回收站。");
+          throw Error("地址不符合"+customName+"的要求。原记录仍保留在回收站。");
         if(!/^(?:conflict|catalog_changed|not_found|409)\b/.test(e.message))throw e;
         await load();
         if(account===epoch)error.value="此线路或原来源已变化，请核对最新列表后重试。";
@@ -701,7 +695,7 @@ createApp({
       ++loadTicket;
       other.value={items:other.value.items.filter(row=>row.id!==i.id)};
       error.value="";
-      notice.value=restore?(asCustom.value||!managed?"已还原到自定义线路":"已还原到原采集来源"):"已永久删除";
+      notice.value=restore?(i.live?"已还原到直播源":asCustom.value||!managed?"已还原到自定义线路":"已还原到原采集来源"):"已永久删除";
     },{danger:!restore,confirm:restore?"确认还原":"确认永久删除"});
   }
 
@@ -715,7 +709,7 @@ createApp({
    const src=i?(await req(base)).find(x=>x.id===i.id):null;
    if(account!==epoch||!isAdmin.value||page.value!==from)return;
    const original=safeJSON(src?.payload);
-   if(i&&!original.url)throw Error("直播源已变更，请刷新后重试。");
+   if(i&&(!original.url||Object.hasOwn(original,"api")))throw Error("直播源已变更，请刷新后重试。");
    const edit=reactive({name:original.name||"",url:original.url||"",epg:original.epg||"",logo:original.logo||"",ua:original.ua||"",
      priority:String(src?.ordinal??0),enabled:i?i.enabled:true});
    const field=(k,n,opts={},hint)=>label(n,input(edit[k],v=>edit[k]=v,opts),hint);
@@ -1344,7 +1338,7 @@ createApp({
     const items=new Map(catalog.value.items.map(i=>[i.id,i]));
     const sites=[...config.sites,...(config.lives||[])].map((site,index)=>{
       const item=items.get(site.key?.replace(/^ct_/,""));
-      return {site,index,category:site.url?"live":item?.category,origin:items.get(item?.feedId)?.name||"—"};
+      return {site,index,category:index>=config.sites.length?"live":item?.category,origin:items.get(item?.feedId)?.name||"—"};
     });
     const keyword=query.value.trim().toLowerCase();
     const filtered=sites.filter(({site,origin,category})=>
@@ -1365,7 +1359,7 @@ createApp({
           h("span",{class:"muted"},"显示 "+filtered.length+" / "+sites.length+" 条")
         ]),
         table(["顺序","线路名称","分类","采集来源","类型","API / 直播地址"],filtered.map(({site,index,category,origin})=>({
-          key:site.key,cells:[index+1,h("b",site.name),pages[category]?.name||"—",origin,site.url?"直播":({0:"XML",1:"JSON",3:"扩展",4:"HTTP"})[site.type]??site.type,h("code",{class:"preview-api"},site.api||site.url)]
+          key:site.key,cells:[index+1,h("b",site.name),pages[category]?.name||"—",origin,category==="live"?"直播":({0:"XML",1:"JSON",3:"扩展",4:"HTTP"})[site.type]??site.type,h("code",{class:"preview-api"},site.api||site.url)]
         })),sites.length?"没有符合筛选条件的线路。":"当前发布版本没有可用线路。")
       ])
     ];
@@ -1462,7 +1456,7 @@ createApp({
    const id=canOpen(page.value)?page.value:"sites",p=pages[id],admin=isAdmin.value,cat=categories.includes(id);
    const description=!features.value.sharedMetadata&&id==="metadata"?"自托管版仅为当前账号设置影视资料、剧照与评分。":
      !features.value.adminWebOnly&&id==="users"?"管理大会员账号、重置密码或删除账号。":p.desc;
-   const count=cat||id==="live"?catalog.value.items.filter(i=>id==="live"?i.live:i.category===id).length:null;
+   const count=cat||id==="live"?rowsFor(id).length:null;
    return h("div",{class:"shell"},[
     sidebar(admin),
     h("main",{class:"main"},[
@@ -1479,7 +1473,7 @@ createApp({
         h("div",{class:"actions-inline page-actions"},[
           id==="preview"?action("refresh","刷新预览",run(load),{class:"primary",...busyLock()}):null,
           id==="recycle-bin"?action("refresh","刷新回收站",run(load),busyLock()):null,
-          admin&&cat?action("tag","管理标签",run(tagManager,{quiet:true}),{...busyLock()}):null,
+          admin&&(cat||id==="live")?action("tag","管理标签",run(tagManager,{quiet:true}),{...busyLock()}):null,
           cat&&!admin?button("分类设置",()=>scopeDialog(id)):null,
           admin&&id==="live"?action("plus","新增直播源",run(()=>editLive(),{quiet:true}),{class:"primary",...busyLock()}):null,
           admin&&id==="sites"?action("import","批量导入",showImport,{...busyLock(),"aria-label":"批量导入影视站"}):null,
@@ -1488,7 +1482,7 @@ createApp({
         ])
        ]),
        listPage.value?h("div",{class:"list-feedback"},message()):message(),
-       admin&&id==="backup"?h(BackupPage,{request:req,reload:load}):cat?itemTable(id):id==="live"?livePage():id==="recycle-bin"?recyclePage():id==="metadata"?metadataPage():id==="drives"?drivesPage():id==="preview"?subscriptionPreview():id==="users"?people():id==="devices"?devices():jobs()
+       admin&&id==="backup"?h(BackupPage,{request:req,reload:load}):cat||id==="live"?itemTable(id):id==="recycle-bin"?recyclePage():id==="metadata"?metadataPage():id==="drives"?drivesPage():id==="preview"?subscriptionPreview():id==="users"?people():id==="devices"?devices():jobs()
      ])
     ])
    ]);
