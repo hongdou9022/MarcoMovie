@@ -8129,6 +8129,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (_usesWindowsBuiltin) {
       if (!_allowWindowsBuiltin) return '私密内容和个人媒体库不使用内置匹配';
       if (_currentEpisode.nameIsGenerated) return '片源没有提供集名，请手动匹配';
+      final date = WindowsDanmuContext.airDate(_currentEpisode.name, bare: true);
+      if (date.isNotEmpty) return '$date 只有日期，无法区分版本和上、下段。可选同日弹幕。';
       return '内置弹幕 · ${_currentEpisode.name}';
     }
     final epInfo = _currentScrapedEpisodeInfo();
@@ -8231,7 +8233,11 @@ class _PlayerScreenState extends State<PlayerScreen>
           updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
       }
-      final updated = existing.copyWith(
+      // A dated variety selection can deliberately choose another edition.
+      // Pin that exact episode without changing subsequent episodes' series.
+      final onlyEpisode = _usesWindowsBuiltin && stableKey.isNotEmpty &&
+          WindowsDanmuContext.airDate(_currentEpisode.name).isNotEmpty;
+      final updated = onlyEpisode ? existing.copyWith(episodeCalibrations: nextCalibs) : existing.copyWith(
         danmuAnimeId: candidate.animeId.isNotEmpty
             ? candidate.animeId
             : existing.danmuAnimeId,
@@ -8604,6 +8610,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                 : _windowsDanmuSearch(title, number, token)
             : null,
         allowWindowsBuiltin: Platform.isWindows && _allowWindowsBuiltin,
+        windowsAirDate: _usesWindowsBuiltin && _allowWindowsBuiltin && !_currentEpisode.nameIsGenerated
+            ? WindowsDanmuContext.airDate(_currentEpisode.name) : '',
         windowsTrackLabel: Platform.isWindows ? _windowsTrackLabel : null,
         onSelectCandidate: _isLiveStream
             ? null

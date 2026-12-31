@@ -112,7 +112,50 @@ async function checkIssues() {
   console.log("PASS Windows issue identity, previews and manual titles:", runs);
 }
 
+// CT140: synthetic 22+20 catalogue with the two observed release dates.
+// The 25th has only immersive episodes; neither is a default for that date.
+async function checkDecember() {
+  const json = value => ({status:200,headers:{},bodyText:JSON.stringify(value)});
+  const title = "后会友期";
+  const send = async request => {
+    const url = new URL(request.url);
+    if (url.hostname === "mobileso.bz.mgtv.com") {
+      return json({data:{contents:[{type:"mediaRebirthV2",data:[
+        {clipId:417,title,desc:"综艺/2026"},
+        {clipId:418,title:title+" 沉浸版",desc:"综艺/2026"}
+      ]}]}});
+    }
+    if (url.hostname === "pcweb.api.mgtv.com") {
+      const cid = url.searchParams.get("collection_id"), immersive = cid === "418";
+      const count = immersive ? 20 : 22;
+      return json({data:{list:Array.from({length:count}, (_,i)=>({
+        src_clip_id:cid, video_id:100+i,
+        t1:"第"+(i>=count-2 ? 11 : 1+Math.floor(i/2))+"期"+(i%2?"下":"上")+":冬日",
+        t2:i>=count-2 ? (immersive?"2026-12-25":"2026-12-24") : "2026-11-"+String(1+i).padStart(2,"0")
+      }))}});
+    }
+    return {error:"unavailable"};
+  };
+  for (const [name,episode,expected] of [
+    [title,"20261225",null],[title,"20261225上",null],[title,"20261225第11期下",null],
+    [title,"20261224第11期下","/417/121.html"],[title+" 沉浸版","20261225",null],
+    [title+" 沉浸版","20261225第11期上","/418/118.html"],
+    [title+" 沉浸版","2026-12-25 第11期下:冬日","/418/119.html"],
+    [title+"沉浸","20261225第11期下","/418/119.html"],
+    [title,"20261225沉浸版第11期上","/418/118.html"],
+    [title+" 沉浸版","20261224第11期上",null],
+  ]) {
+    const result=await run({method:"search",title:name,year:2026,episode},{dir,send});
+    if (name === title && episode === "20261225") assert.deepEqual(result.shows.map(s=>s.episodes.length).sort(),[20,22]);
+    const selected=result.shows.filter(s=>Number.isInteger(s.auto));
+    assert.equal(selected.length,expected ? 1 : 0,name+" "+episode);
+    if (expected) assert.ok(selected[0].episodes[selected[0].auto].url.endsWith(expected));
+  }
+  console.log("PASS CT140 10 December title, edition and part checks");
+}
+
 async function check() {
+  await checkDecember();
   await checkIssues();
   const requests = [], events = [];
   const hints = ["20261022第1期", "20261029第3期上"];

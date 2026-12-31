@@ -34,6 +34,7 @@ class DanmuSettingsSheet extends StatefulWidget {
   final VoidCallback? onOpenAiMatch;
   final WindowsDanmuSearch? onWindowsGroups;
   final bool allowWindowsBuiltin;
+  final String windowsAirDate;
   final ValueNotifier<String>? windowsTrackLabel;
 
   const DanmuSettingsSheet({
@@ -51,6 +52,7 @@ class DanmuSettingsSheet extends StatefulWidget {
     this.onOpenAiMatch,
     this.onWindowsGroups,
     this.allowWindowsBuiltin = true,
+    this.windowsAirDate = '',
     this.windowsTrackLabel,
   });
 
@@ -78,6 +80,7 @@ class DanmuSettingsSheet extends StatefulWidget {
     VoidCallback? onOpenAiMatch,
     WindowsDanmuSearch? onWindowsGroups,
     bool allowWindowsBuiltin = true,
+    String windowsAirDate = '',
     ValueNotifier<String>? windowsTrackLabel,
   }) async {
     if (OhosRuntime.isOhos) return;
@@ -98,6 +101,7 @@ class DanmuSettingsSheet extends StatefulWidget {
         onOpenAiMatch: onOpenAiMatch,
         onWindowsGroups: onWindowsGroups,
         allowWindowsBuiltin: allowWindowsBuiltin,
+        windowsAirDate: windowsAirDate,
         windowsTrackLabel: windowsTrackLabel,
       ),
     );
@@ -487,12 +491,13 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
   bool get _classic => _settings.opacity == .9 && _settings.displayArea == 1 &&
       _settings.fontSize == 14 && _settings.speedMultiplier == 1 && _settings.maxRows == 14;
 
-  Future<void> _openManualMatchDialog() async {
+  Future<void> _openManualMatchDialog({bool openDate=false}) async {
     if (_windowsBuiltin) {
       final picked = await showDialog<DanmuCandidate>(
         context: context,
         builder: (_) => WindowsDanmuSearchDialog(
           keyword: widget.initialSearchKeyword, search: widget.onWindowsGroups!,
+          airDate: widget.windowsAirDate, openDate: openDate,
         ),
       );
       if (!mounted || picked == null || !_settings.enabled || !_windowsBuiltin) return;
@@ -775,6 +780,12 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                           child: const Text('集数 +1'),
                         ),
                       ],
+                      if (_windowsBuiltin && widget.allowWindowsBuiltin && widget.windowsAirDate.isNotEmpty)
+                        FilledButton.tonal(
+                          onPressed: !_settings.enabled || !_settings.hasVisibleMode
+                              ? null : () => _openManualMatchDialog(openDate: true),
+                          child: const Text('选同日弹幕'),
+                        ),
                       if (widget.onSearchCandidates != null || _windowsBuiltin)
                         FilledButton.tonal(
                           onPressed: (Platform.isWindows && !_settings.enabled) ||

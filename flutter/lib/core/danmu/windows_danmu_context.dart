@@ -18,6 +18,27 @@ abstract final class WindowsDanmuContext {
   static final _safeLabel = RegExp(r'^[\u3400-\u9fff0-9０-９ ()（）【】·，：、._-]+$');
   static final _private = RegExp(r'密钥|口令|授权|凭证|提取码|密码|令牌|私密|私有|私人|隐私|账号|私藏');
 
+  // A complete air date is a useful manual filter, never a choice of cut.
+  static String airDate(String label, {bool bare = false}) {
+    final text = label.trim().replaceAllMapped(
+        _wideDigit, (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0xfee0));
+    final matches = RegExp(
+            r'(?<!\d)((?:19|20)\d\d)(?:[-./年](\d{1,2})[-./月](\d{1,2})|(\d\d)(\d\d))(?!\d)')
+        .allMatches(text);
+    if (matches.length != 1) return '';
+    final m = matches.single;
+    if (bare &&
+        (m.start != 0 || !const {'', '日', '期'}.contains(text.substring(m.end)))) {
+      return '';
+    }
+    final y = int.parse(m[1]!),
+        month = int.parse(m[2] ?? m[4]!),
+        day = int.parse(m[3] ?? m[5]!);
+    final d = DateTime.utc(y, month, day);
+    if (d.year != y || d.month != month || d.day != day) return '';
+    return d.toIso8601String().substring(0, 10).replaceAll('-', '');
+  }
+
   static List<String> hints(
       List<CmsLine> lines, CmsLine current, CmsEpisode episode) {
     if (episode.nameIsGenerated || !_hasDate(episode.name)) {

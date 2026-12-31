@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/danmu/provider.dart';
+import '../../core/danmu/windows_danmu_context.dart';
 import '../../core/danmu/windows_danmu_provider.dart';
 
 typedef WindowsDanmuSearch = Stream<List<DanmuCandidate>> Function(
@@ -10,8 +11,14 @@ typedef WindowsDanmuSearch = Stream<List<DanmuCandidate>> Function(
 class WindowsDanmuSearchDialog extends StatefulWidget {
   final String keyword;
   final WindowsDanmuSearch search;
+  final String airDate;
+  final bool openDate;
   const WindowsDanmuSearchDialog(
-      {super.key, required this.keyword, required this.search});
+      {super.key,
+      required this.keyword,
+      required this.search,
+      this.airDate = '',
+      this.openDate = false});
 
   @override
   State<WindowsDanmuSearchDialog> createState() =>
@@ -24,6 +31,20 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
   final _sources = <String, List<DanmuCandidate>>{};
   final _all = <DanmuCandidate>[];
   final _seen = <String>{};
+  final _sameDay = <DanmuCandidate>[];
+  static const _dateFilter = 'date';
+  bool _dated = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openDate && widget.airDate.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_submit());
+      });
+    }
+  }
+
   String _filter = '';
   DanmuCancelToken? _request;
   bool _loading = false;
@@ -51,7 +72,11 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
       _sources.clear();
       _seen.clear();
       _all.clear();
-      _filter = '';
+      _sameDay.clear();
+      _dated = widget.airDate.isNotEmpty &&
+          title == widget.keyword.trim() &&
+          raw.isEmpty;
+      _filter = _dated && widget.openDate ? _dateFilter : '';
       _message = null;
       _loading = true;
     });
@@ -62,7 +87,13 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
         setState(() {
           for (final c in batch) {
             if (!_seen.add(c.boundEpisodeId)) continue;
-            _all.add(c);
+            if (_dated &&
+                WindowsDanmuContext.airDate(c.episodeTitle) == widget.airDate) {
+              _sameDay.add(c);
+              _all.insert(_sameDay.length - 1, c);
+            } else {
+              _all.add(c);
+            }
             (_sources[c.sourceOrigin] ??= []).add(c);
           }
         });
@@ -83,7 +114,8 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final rows = _sources[_filter] ?? _all;
+    final rows =
+        _filter == _dateFilter ? _sameDay : (_sources[_filter] ?? _all);
     return AlertDialog(
       insetPadding: const EdgeInsets.all(14),
       title: const Text('手动匹配弹幕'),
@@ -95,7 +127,7 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
               Expanded(
                   child: TextField(
                 controller: _title,
-                autofocus: true,
+                autofocus: !widget.openDate,
                 maxLength: 120,
                 decoration:
                     const InputDecoration(labelText: '片名', counterText: ''),
@@ -123,13 +155,19 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     children: [
-                      for (final source in ['', ..._sources.keys])
+                      for (final source in [
+                        if (_dated) _dateFilter,
+                        '',
+                        ..._sources.keys
+                      ])
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
-                            label: Text(source.isEmpty
-                                ? '全部 (${_all.length})'
-                                : WindowsDanmuProvider.label(source)),
+                            label: Text(source == _dateFilter
+                                ? '${widget.airDate} (${_sameDay.length})'
+                                : source.isEmpty
+                                    ? '全部 (${_all.length})'
+                                    : WindowsDanmuProvider.label(source)),
                             selected: source == _filter,
                             onSelected: (_) => setState(() => _filter = source),
                           ),
@@ -137,6 +175,10 @@ class _WindowsDanmuSearchDialogState extends State<WindowsDanmuSearchDialog> {
                     ],
                   )),
             if (_message != null) Text(_message!),
+            if (_filter == _dateFilter && _sources.isNotEmpty)
+              Text(_sameDay.isEmpty
+                  ? (_loading ? '正在查找同日弹幕…' : '未找到同日弹幕，可切换到“全部”手动核对。')
+                  : '请按正在播放的版本和上、下段选择。'),
             Expanded(
                 child: _all.isEmpty && !_loading && _message == null
                     ? const Center(child: Text('输入片名后搜索，选择与播放版本相同的剧集。'))

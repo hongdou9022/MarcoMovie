@@ -78,6 +78,15 @@ function checkCuts(shows, requested) {
 // Recheck that hint in the pinned matcher without issuing a second search.
 function confirmAirDate(shows, query, protocol) {
   if (query.generated || query.movie || shows.some(s => Number.isInteger(s.auto))) return;
+  const edition = datedEdition(query);
+  if (edition !== query) {
+    // Keep the original public search and all manual candidates intact.
+    // Only recheck pages explicitly marked as the same date and edition.
+    const day = value => value.normalize("NFKC").replace(/[-./年月\s]/g,"").match(/20\d{6}/)?.[0];
+    const target = day(query.episode);
+    return recheckDirectory(shows, edition, protocol, (show, page) =>
+      /沉浸版/.test(show.title) && target && target === day(page.title));
+  }
   const date = /^(20\d\d)[-./年]?(\d\d)[-./月]?(\d\d)(?:日|期)?$/.exec(String(query.episode || "").trim());
   if (!date) return;
   const iso = date.slice(1).join("");
@@ -101,9 +110,14 @@ function confirmAirDate(shows, query, protocol) {
   }
   if (issues.size !== 1) return;
   const hints = [...(query.hints || []), iso+"第"+[...issues][0]+"期"];
+  recheckDirectory(shows, {...query,hints}, protocol, (show, page) =>
+    eligible.get(show) === page.url);
+}
+
+function recheckDirectory(shows, query, protocol, accepts) {
   const animes = shows.map(s=>({source:s.source,animeTitle:s.title,year:s.year,
     __episodes:s.episodes.map(ep=>({episodeTitle:ep.title,url:ep.url}))}));
-  const ctx = vm.createContext({input:JSON.stringify({...query,hints}), rows:JSON.stringify(animes)},
+  const ctx = vm.createContext({input:JSON.stringify(query), rows:JSON.stringify(animes)},
     {codeGeneration:{strings:false,wasm:false},microtaskMode:"afterEvaluate"});
   vm.runInContext(protocol,ctx,{timeout:100});
   vm.runInContext('globalThis.OmniDanmakuEngine={search:()=>({success:true,animes:JSON.parse(rows)})};ctDanmu.begin(input)',ctx,{timeout:100});
@@ -111,10 +125,27 @@ function confirmAirDate(shows, query, protocol) {
   if (!checked || checked.length !== shows.length) return;
   for (const [i, show] of shows.entries()) {
     const next = checked[i], index = next.auto;
-    if (eligible.has(show) && Number.isInteger(index) && show.source === next.source &&
-        next.title === show.title && next.episodes[index]?.url === eligible.get(show) &&
-        show.episodes[index]?.url === eligible.get(show)) show.auto = index;
+    const page = show.episodes[index];
+    if (Number.isInteger(index) && page && show.source === next.source &&
+        next.title === show.title && next.episodes[index]?.url === page.url &&
+        next.episodes[index]?.title === page.title && accepts(show, page)) show.auto = index;
   }
+}
+
+// Some public sites keep the cut on the dated episode and others on the
+// series. Transfer only an explicit marker, never infer it from a weekday.
+function datedEdition(query) {
+  if (query.method !== "search" || query.generated || query.movie) return query;
+  const title = String(query.title || "").trim();
+  const label = String(query.episode || "").normalize("NFKC").trim();
+  if (!/20\d\d[-./年]?\d\d[-./月]?\d\d/.test(label)) return query;
+  const marker = /沉浸(?:版)?$/;
+  const bareTitle = title.replace(marker,"").trim();
+  const episode = label.replace(/^(20\d\d[-./年]?\d\d[-./月]?\d\d日?)\s*沉浸版\s*(?=第\d+期[上下])/,"$1");
+  if (!bareTitle || (!marker.test(title) && label === episode)) return query;
+  const normalized = bareTitle+" 沉浸版";
+  if (title === normalized && label === episode) return query;
+  return {...query,title:normalized,episode};
 }
 
 async function run(query, {dir=__dirname,send=transport,emit=()=>{}}={}) {
