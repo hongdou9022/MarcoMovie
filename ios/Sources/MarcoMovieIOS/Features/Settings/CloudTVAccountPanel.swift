@@ -68,9 +68,10 @@ final class CloudTVAccountPanel: UITableViewController {
     private func synchronization(_ resolution:Int=0) async throws -> String {
         guard let key=await account.owner else{throw CloudTVError.unauthorized}
         let catalog: String
+        async let deviceSettings = account.refreshPrivateSettings(owner: key)
         do { catalog = try await store.refreshCloudCatalog(owner: key) }
         catch { catalog = "线路刷新失败，保留已有缓存" }
-        let services = await account.refreshPrivateSettings(owner: key)
+        let services = await deviceSettings
         Task { await CloudTVLibrary.shared.synchronize(owner: key) }
         guard await account.owner == key else { throw CloudTVError.accountChanged }
         let status = [catalog, services, "未下发的网盘使用本机授权"].joined(separator: "\n")

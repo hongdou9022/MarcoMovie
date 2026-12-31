@@ -546,6 +546,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
     // Row 2: Borderless Monochrome Studio Decoded Spec Badge Bar (Android `mono_160` parity)
     private let specBadgeScrollView = UIScrollView()
+    private let ratingStrip = CloudTVRatingStrip()
     private let specBadgeStackView = UIStackView()
     private let livePulseBadgeView = CinemaLivePulseBadgeView()
     private let resolutionBadgePill = CinemaSpecBadgePill()
@@ -2578,6 +2579,7 @@ public final class CinemaPlayerViewController: UIViewController,
 
         for badge in [
             livePulseBadgeView,
+            ratingStrip,
             resolutionBadgePill,
             dolbyBadgePill,
             audioSpecBadgePill,
@@ -12554,6 +12556,14 @@ public final class CinemaPlayerViewController: UIViewController,
     }
 
     private func refreshMetadataLabels() {
+        if let site = context.site, !context.isLive, !context.isPrivate, !context.demoPreviewMode {
+            let match = SeriesScrapeSheetViewController.loadSeriesOverride(
+                storage: storage, site: site, video: context.video
+            )
+            ratingStrip.bind(video: context.video, site: site, excluded: storage.isPrivateSpaceActive, override: match)
+        } else {
+            ratingStrip.reset()
+        }
         if context.isLive {
             titleLabel.text = effectiveDisplayTitle()
             if let ch = activeLiveChannel() {

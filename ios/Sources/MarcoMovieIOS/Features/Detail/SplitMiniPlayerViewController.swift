@@ -292,6 +292,7 @@ public final class SplitMiniPlayerViewController: UIViewController,
     private let depthTitleView = CinemaDepthTitleView()
     private let leftHeaderStack = UIStackView()
     private let matchedFileNameLabel = UILabel()
+    private let ratingStrip = CloudTVRatingStrip()
     private let synopsisLabel = UILabel()
     private let synopsisToggleHintLabel = UILabel()
     private let downloadButton = DetailCompactActionButton(title: "下载", symbolName: "arrow.down.circle")
@@ -2656,7 +2657,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
         lowerActionsRow.alignment = .center
         lowerActionsRow.spacing = 8
 
-        let headerOuterStack = UIStackView(arrangedSubviews: [headerRow, synopsisLabel, synopsisToggleHintLabel, lowerActionsRow])
+        ratingStrip.contentHorizontalAlignment = .left
+        ratingStrip.setTitleColor(.label, for: .normal)
+        let headerOuterStack = UIStackView(arrangedSubviews: [headerRow, ratingStrip, synopsisLabel, synopsisToggleHintLabel, lowerActionsRow])
         headerOuterStack.translatesAutoresizingMaskIntoConstraints = false
         headerOuterStack.axis = .vertical
         headerOuterStack.alignment = .fill
@@ -5878,6 +5881,9 @@ public final class SplitMiniPlayerViewController: UIViewController,
 
     private func renderCompactHeader() {
         let displayVideo = effectiveVideoForDisplay
+        ratingStrip.bind(video: displayVideo, site: activeSite,
+                         excluded: store.isPrivacySpaceUnlocked || store.isSimulatorDemoMode,
+                         override: activeSeriesOverride)
         configureStage2DepthTitle()
         matchedFileNameLabel.text = resolvedMatchedFileName()
 

@@ -6360,6 +6360,23 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
 
     public init(store: AppStateStore = .shared) {
         super.init(pageTitle: "首页铭牌与评分数据源", store: store)
+        for name in [Notification.Name.cloudTVRatingsChanged, .marcoPrivacyDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(ratingScopeChanged), name: name, object: nil)
+        }
+    }
+
+    private var deviceProfile: CloudTVMetadata? {
+        store.isPrivacySpaceUnlocked ? nil : CloudTVScope.shared.profile
+    }
+
+    @objc private func ratingScopeChanged() {
+        tmdbConnectivityTask?.cancel()
+        mdblistConnectivityTask?.cancel()
+        isTestingTmdbConnectivity = false
+        isTestingMdblistConnectivity = false
+        tmdbConnectivitySummary = "点击检测"
+        mdblistConnectivitySummary = "点击检测"
+        if isViewLoaded { tableView.reloadData() }
     }
 
     deinit {
@@ -6376,9 +6393,9 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
 
     public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         switch section {
-        case 0: return "首页评分铭牌显示（专属小图标 + 指数）"
+        case 0: return deviceProfile?.ratings?["managed"] == true ? "网站评分显示" : "首页评分铭牌显示（专属小图标 + 指数）"
         case 1: return "首页剧集信息展示"
-        case 2: return "评分数据源配置通道与获取指引"
+        case 2: return deviceProfile == nil ? "评分数据源配置通道与获取指引" : "网站评分服务"
         default: return nil
         }
     }
@@ -6386,10 +6403,16 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
         case 0:
+            if deviceProfile?.ratings?["managed"] == true {
+                return "网站管理员控制评分显示。MDBList 综合分与烂番茄影评人新鲜度可以单独开关。"
+            }
             return "首页沉浸式推荐海报以无边框专属铭牌图标直接呈现评分指数；关闭任意开关后立即隐藏对应铭牌，且不再发起多余联网查询。"
         case 1:
             return "可按个人偏好自由开关剧集类别、国家地区、剧集类型与上映年份。"
         case 2:
+            if deviceProfile != nil {
+                return "服务配置仅在当前账号生效。网站设置变更后，可在账号页面刷新网站线路与设置。"
+            }
             return "豆瓣免登录开箱即用；TMDB 与烂番茄均内置免 Key 兜底，如遇网络受限或希望获得 100% 稳定官方指数，可在上方填写个人免费 Key（仅加密保存于 Apple Keychain，绝不上传第三方）。"
         default:
             return nil
@@ -6398,7 +6421,7 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
 
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return 3
+        case 0: return deviceProfile?.ratings?["managed"] == true ? 4 : 3
         case 1: return 4
         case 2: return 7
         default: return 0
@@ -6407,6 +6430,26 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
 
     public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let prefs = store.storage.preferences()
+
+        if let profile = deviceProfile {
+            if indexPath.section == 0, let flags = profile.ratings, flags["managed"] == true {
+                let fields = [("douban", "豆瓣"), ("tmdb", "TMDB"), ("rotten", "烂番茄新鲜度"), ("mdblist", "MDBList 综合分")]
+                let (key, title) = fields[indexPath.row]
+                let cell = makeValueCell(title: title, detail: flags[key] == false ? "隐藏" : "显示")
+                cell.accessibilityIdentifier = "marco.settings.hero.managed." + key
+                cell.selectionStyle = .none
+                return cell
+            }
+            if indexPath.section == 2 {
+                switch indexPath.row {
+                case 1: return makeValueCell(title: "TMDB", detail: profile.tmdb.mode == "enabled" ? "网站已启用" : "网站未启用")
+                case 2: return makeValueCell(title: "TMDB 接口", detail: store.storage.tmdbApiMirror().isEmpty ? "官方直连" : "网站代理")
+                case 4: return makeValueCell(title: "MDBList", detail: profile.mdblist?.mode == "enabled" ? "网站已启用" : "网站未启用")
+                case 6: return makeValueCell(title: "评分来源", detail: "查看说明", accessory: .disclosureIndicator)
+                default: break
+                }
+            }
+        }
 
         switch indexPath.section {
         case 0:
@@ -6593,6 +6636,18 @@ public final class HeroRatingsSettingsViewController: MarcoBaseSettingsTableCont
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.section == 2 else { return }
+        if let profile = deviceProfile {
+            switch indexPath.row {
+            case 1, 2, 4: return
+            case 3 where profile.tmdb.mode != "enabled", 5 where profile.mdblist?.mode != "enabled":
+                showMessage(title: "网站未启用该服务", message: "请联系网站管理员检查评分服务配置。")
+                return
+            case 6:
+                showMessage(title: "评分来源", message: "TMDB 采用十分制。MDBList 提供综合分和烂番茄影评人新鲜度。片名、年份或类型无法确认时，可能只显示部分评分。")
+                return
+            default: break
+            }
+        }
 
         switch indexPath.row {
         case 0:

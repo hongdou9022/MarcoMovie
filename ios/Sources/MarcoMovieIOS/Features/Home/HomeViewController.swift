@@ -600,7 +600,7 @@ private final class HeroRatingNameplateView: UIView {
     }
 
     func configure(rtScore: Int?) {
-        guard brand == .rottenTomatoes, let pct = rtScore, (1...100).contains(pct) else {
+        guard brand == .rottenTomatoes, let pct = rtScore, (0...100).contains(pct) else {
             currentValueText = nil
             valueLabel.attributedText = nil
             accessibilityLabel = nil
@@ -1029,6 +1029,7 @@ private final class HomeHeroSlideCell: UICollectionViewCell {
     private let ratingPill = PaddedBadgeLabel()
     private let depthTitleView = CinemaDepthTitleView()
     private let heroRatingRow = HeroWrappingPillRowView()
+    private let ratingStrip = CloudTVRatingStrip()
     private let doubanRatingBadge = HeroRatingNameplateView(brand: .douban)
     private let tmdbRatingBadge = HeroRatingNameplateView(brand: .tmdb)
     private let rtRatingBadge = HeroRatingNameplateView(brand: .rottenTomatoes)
@@ -1312,7 +1313,8 @@ private final class HomeHeroSlideCell: UICollectionViewCell {
         heroRatingRow.accessibilityIdentifier = "marco.home.hero.ratings"
         heroRatingRow.horizontalSpacing = 14
         heroRatingRow.verticalSpacing = 5
-        heroRatingRow.registerPills([doubanRatingBadge, tmdbRatingBadge, rtRatingBadge])
+        ratingStrip.useHeroEmblems = true
+        heroRatingRow.registerPills([doubanRatingBadge, tmdbRatingBadge, rtRatingBadge, ratingStrip])
         heroRatingRow.isHidden = true
 
         heroTaxonomyRow.translatesAutoresizingMaskIntoConstraints = false
@@ -1760,6 +1762,8 @@ private final class HomeHeroSlideCell: UICollectionViewCell {
         lastWidescreenStageSize = .zero
         lastAppliedTitleMaxWidth = 0
         lastAppliedTitleMaxHeight = 0
+        ratingStrip.onChange = nil
+        ratingStrip.reset()
         lastHeroConfig = nil
         artworkView.image = nil
         duoTrailingBackdropImageView.image = nil
@@ -2899,10 +2903,26 @@ private final class HomeHeroSlideCell: UICollectionViewCell {
         )
 
         // 1. Frameless Branded Rating Emblems (豆瓣 / TMDB / 烂番茄), respecting Settings toggles
-        doubanRatingBadge.configure(doubanScore: options.showDoubanRating ? heroMeta.doubanScore : nil)
-        tmdbRatingBadge.configure(tmdbScore: options.showTmdbRating ? heroMeta.tmdbScore : nil)
-        rtRatingBadge.configure(rtScore: options.showRottenTomatoesRating ? heroMeta.rtScore : nil)
-        heroRatingRow.refreshLayout()
+        let displayRevision = CloudTVScope.shared.ratingRevision
+        ratingStrip.onChange = { [weak self] scores in
+            guard let self else { return }
+            if scores == nil, CloudTVScope.shared.ratingRevision != displayRevision {
+                self.doubanRatingBadge.configure(doubanScore: nil)
+                self.tmdbRatingBadge.configure(tmdbScore: nil)
+                self.rtRatingBadge.configure(rtScore: nil)
+                self.heroRatingRow.refreshLayout()
+                return
+            }
+            let flags = scores == nil ? nil : CloudTVScope.shared.profile?.ratings
+            self.doubanRatingBadge.configure(doubanScore: (flags?["douban"] ?? options.showDoubanRating)
+                ? heroMeta.doubanScore : nil)
+            self.tmdbRatingBadge.configure(tmdbScore: scores == nil
+                ? (options.showTmdbRating ? heroMeta.tmdbScore : nil) : scores?.tmdb)
+            self.rtRatingBadge.configure(rtScore: scores == nil
+                ? (options.showRottenTomatoesRating ? heroMeta.rtScore : nil) : scores?.rotten)
+            self.heroRatingRow.refreshLayout()
+        }
+        ratingStrip.onChange?(ratingStrip.managedRatings)
 
         // Suppress legacy single golden pill so Douban score is never duplicated.
         ratingPill.text = nil
@@ -3036,6 +3056,8 @@ private final class HomeHeroSlideCell: UICollectionViewCell {
         doubanMeta: StylizedTitleLogoService.DoubanFastMetadataResult? = nil,
         tmdbMeta: TmdbNetworkCoordinator.TmdbFastMetadataResult? = nil,
         rtScoreOverride: Int? = nil,
+        ratingSite: CmsSite? = nil,
+        ratingOverride: SeriesScrapeOverride? = nil,
         displayOptions: HeroMetadataDisplayOptions = .allEnabled
     ) {
         trailingDockClearanceOverride = max(0.0, trailingDockInset)
@@ -3087,6 +3109,8 @@ private final class HomeHeroSlideCell: UICollectionViewCell {
         }
 
         lastHeroConfig = (video, override, headers, tmdbApiKey, isPrivate, explicitPreferPortrait, targetAspectRatio)
+        ratingStrip.onChange = nil
+        ratingStrip.bind(video: video, site: ratingSite, excluded: isPrivate, override: ratingOverride)
         updatePadHeroFavoriteState(isFavorite: isFavorite)
 
         let titleSpec = titleDimensions(for: snapshot)
@@ -6144,6 +6168,8 @@ public final class HomeViewController: UIViewController,
             doubanMeta: effectivePrivate ? nil : enrichedHeroDoubanMetaById[video.id],
             tmdbMeta: effectivePrivate ? nil : enrichedHeroTmdbMetaById[video.id],
             rtScoreOverride: effectivePrivate ? nil : enrichedHeroRtScoreById[video.id],
+            ratingSite: slideIsCurated ? nil : store.activeSite,
+            ratingOverride: userSeriesOverride,
             displayOptions: store.storage.preferences().heroMetadataDisplayOptions
         )
         duoSplitHeroSlideView.onDominantColorResolved = { [weak self] videoId, color in
@@ -8484,6 +8510,8 @@ public final class HomeViewController: UIViewController,
                     doubanMeta: effectivePrivate ? nil : self.enrichedHeroDoubanMetaById[video.id],
                     tmdbMeta: effectivePrivate ? nil : self.enrichedHeroTmdbMetaById[video.id],
                     rtScoreOverride: effectivePrivate ? nil : self.enrichedHeroRtScoreById[video.id],
+                    ratingSite: slideIsCurated ? nil : self.store.activeSite,
+                    ratingOverride: userSeriesOverride,
                     displayOptions: self.store.storage.preferences().heroMetadataDisplayOptions
                 )
                 let heroWidth = max(self.lastHeroPageWidth, collectionView.bounds.width, 1.0)
@@ -9380,10 +9408,12 @@ public final class HomeViewController: UIViewController,
         let mdblistApiKey = store.storage.mdblistApiKey()
         let storage = store.storage
 
+        let ratingRevision = CloudTVScope.shared.ratingRevision
+        let managedRatings = CloudTVScope.shared.owner != nil
         let shouldQueryDouban = displayOpts.showDoubanRating || displayOpts.anyTaxonomyEnabled
-        let shouldQueryTmdb = displayOpts.showTmdbRating
-            || displayOpts.anyTaxonomyEnabled
-            || (displayOpts.showRottenTomatoesRating && !mdblistApiKey.isEmpty)
+        let shouldQueryTmdb = displayOpts.anyTaxonomyEnabled || (!managedRatings && (
+            displayOpts.showTmdbRating || (displayOpts.showRottenTomatoesRating && !mdblistApiKey.isEmpty)
+        ))
 
         heroEnrichmentTask?.cancel()
         heroEnrichmentTask = Task { [weak self] in
@@ -9427,7 +9457,7 @@ public final class HomeViewController: UIViewController,
                             )
                             : nil
                         let (doubanMeta, initialTmdbMeta) = await (doubanTask, tmdbTask)
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, CloudTVScope.shared.ratingRevision == ratingRevision else { return }
 
                         // If TMDB missed on a localized/alias title, retry once with Douban's canonical/original title
                         var resolvedTmdbMeta = initialTmdbMeta
@@ -9448,7 +9478,7 @@ public final class HomeViewController: UIViewController,
                                 )
                             }
                         }
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, CloudTVScope.shared.ratingRevision == ratingRevision else { return }
 
                         let canonicalForLookup: String = {
                             let c = doubanMeta?.canonicalTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -9480,7 +9510,7 @@ public final class HomeViewController: UIViewController,
                             description: stage1Intro,
                             tag: stage1Genres,
                             doubanScore: doubanMeta?.rating,
-                            tmdbScore: resolvedTmdbMeta?.tmdbScore,
+                            tmdbScore: managedRatings ? nil : resolvedTmdbMeta?.tmdbScore,
                             rtScore: stage1KnownRt,
                             mediaCategory: stage1Category
                         )
@@ -9490,7 +9520,8 @@ public final class HomeViewController: UIViewController,
                             let videoSnapshot = latestVideo
                             let rtSnapshot = latestRtScore
                             await MainActor.run { [weak self] in
-                                guard let self = self, self.store.activeSite?.key == expectedSiteKey else { return }
+                                guard let self = self, self.store.activeSite?.key == expectedSiteKey,
+                                      CloudTVScope.shared.ratingRevision == ratingRevision else { return }
                                 self.applyEnrichedHeroVideoInPlace(
                                     videoSnapshot,
                                     doubanMeta: doubanMeta,
@@ -9500,7 +9531,7 @@ public final class HomeViewController: UIViewController,
                             }
                         }
 
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, CloudTVScope.shared.ratingRevision == ratingRevision else { return }
 
                         let originalForLookup = [
                             doubanMeta?.originalTitle ?? "",
@@ -9515,7 +9546,7 @@ public final class HomeViewController: UIViewController,
                             tmdbMeta: resolvedTmdbMeta,
                             rtScoreOverride: latestRtScore
                         )
-                        let shouldTryMdblist = !mdblistApiKey.isEmpty && (
+                        let shouldTryMdblist = !managedRatings && !mdblistApiKey.isEmpty && (
                             (displayOpts.showRottenTomatoesRating && resolvedAfterStage1.rtScore == nil)
                                 || (displayOpts.showTmdbRating && resolvedAfterStage1.tmdbScore == nil)
                         )
@@ -9542,7 +9573,8 @@ public final class HomeViewController: UIViewController,
                                     let videoSnapshot = latestVideo
                                     let rtSnapshot = latestRtScore
                                     await MainActor.run { [weak self] in
-                                        guard let self = self, self.store.activeSite?.key == expectedSiteKey else { return }
+                                        guard let self = self, self.store.activeSite?.key == expectedSiteKey,
+                                              CloudTVScope.shared.ratingRevision == ratingRevision else { return }
                                         self.applyEnrichedHeroVideoInPlace(
                                             videoSnapshot,
                                             doubanMeta: doubanMeta,
@@ -9560,11 +9592,11 @@ public final class HomeViewController: UIViewController,
                             }
                         }
 
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, CloudTVScope.shared.ratingRevision == ratingRevision else { return }
 
                         // Stage 2: Zero-VPN Bing Tri-Rating Bridge for still-missing enabled scores
-                        let needRt = displayOpts.showRottenTomatoesRating && (resolvedAfterStage1.rtScore == nil)
-                        let needTmdb = displayOpts.showTmdbRating && (resolvedAfterStage1.tmdbScore == nil)
+                        let needRt = !managedRatings && displayOpts.showRottenTomatoesRating && (resolvedAfterStage1.rtScore == nil)
+                        let needTmdb = !managedRatings && displayOpts.showTmdbRating && (resolvedAfterStage1.tmdbScore == nil)
                         let needDouban = displayOpts.showDoubanRating && (resolvedAfterStage1.doubanScore == nil)
                         guard needRt || needTmdb || needDouban else { return }
 
@@ -9577,7 +9609,7 @@ public final class HomeViewController: UIViewController,
                             needDouban: needDouban,
                             session: session
                         )
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, CloudTVScope.shared.ratingRevision == ratingRevision else { return }
 
                         if fallback.rtScore != nil || fallback.tmdbScore != nil || fallback.doubanScore != nil {
                             let stage2Patch = CmsVideo(
@@ -9590,7 +9622,8 @@ public final class HomeViewController: UIViewController,
                             let stage2Video = Self.mergeEnrichedHeroVideo(base: latestVideo, enriched: stage2Patch)
                             let finalRt = fallback.rtScore ?? latestRtScore
                             await MainActor.run { [weak self] in
-                                guard let self = self, self.store.activeSite?.key == expectedSiteKey else { return }
+                                guard let self = self, self.store.activeSite?.key == expectedSiteKey,
+                                      CloudTVScope.shared.ratingRevision == ratingRevision else { return }
                                 self.applyEnrichedHeroVideoInPlace(
                                     stage2Video,
                                     doubanMeta: doubanMeta,
@@ -9724,6 +9757,7 @@ public final class HomeViewController: UIViewController,
         nc.addObserver(self, selector: #selector(handleStoreChanged), name: .marcoStateDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleSiteChanged), name: .marcoSiteDidChange, object: nil)
         nc.addObserver(self, selector: #selector(handleStoreChanged), name: .marcoPrivacyDidChange, object: nil)
+        nc.addObserver(self, selector: #selector(handleStoreChanged), name: .cloudTVRatingsChanged, object: nil)
         networkObserver = nc.addObserver(
             forName: .marcoNetworkEnvironmentDidChange,
             object: nil,
@@ -9843,7 +9877,7 @@ public final class HomeViewController: UIViewController,
         let heroDisplayOptsChanged = heroDisplayOpts != lastAppliedHeroDisplayOptions
         let latestTmdbKey = store.storage.tmdbApiKey()
         let latestMdblistKey = store.storage.mdblistApiKey()
-        let keySig = "\(latestTmdbKey)|\(latestMdblistKey)|\(prefs.tmdbApiMirror)"
+        let keySig = "\(CloudTVScope.shared.ratingRevision)|\([latestTmdbKey, latestMdblistKey, prefs.tmdbApiMirror].hashValue)"
         let ratingKeysChanged = !lastAppliedRatingKeySignature.isEmpty && keySig != lastAppliedRatingKeySignature
         lastAppliedRatingKeySignature = keySig
         cachedTmdbApiKey = latestTmdbKey
