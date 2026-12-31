@@ -798,7 +798,7 @@ final class UpdateManager {
                     if (!current(r) || !part.renameTo(apk()))
                         throw new IOException("update changed");
                     prefs.edit().putString("download_sha", r.sha).apply();
-                    message = "新版已下载并校验，选择“安装已下载版本”继续";
+                    message = "更新包校验通过，可以安装";
                 }
                 return;
             } catch (PackageStateUnavailable unavailable) {
@@ -992,7 +992,7 @@ final class UpdateManager {
             if (apk().exists() && !apk().delete()) throw new IOException("replace");
             if (!part.renameTo(apk())) throw new IOException("rename");
             prefs.edit().putString("download_sha", r.sha).remove("partial_sha").apply();
-            message = "新版已下载并校验，选择“安装已下载版本”继续";
+            message = "更新包校验通过，可以安装";
             verified = true;
         } catch (InsufficientSpaceException ise) {
             spaceFailed = true;

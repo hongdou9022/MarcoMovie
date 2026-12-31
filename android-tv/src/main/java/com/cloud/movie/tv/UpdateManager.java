@@ -670,7 +670,7 @@ final class UpdateManager {
                 .remove("partial_sha")
                 .apply();
         if (r.expiresAt != 0 && offer() == r) verifiedReady = r;
-        message = "新版已下载并校验，选择“安装已下载版本”继续";
+        message = "更新包校验通过，可以安装";
     }
 
     private void downloadFile(Release r) throws Exception {

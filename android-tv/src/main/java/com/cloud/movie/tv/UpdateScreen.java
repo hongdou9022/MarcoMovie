@@ -886,7 +886,10 @@ final class UpdateScreen {
                     "当前版本 "
                             + installedVer
                             + " · "
-                            + UpdatePolicy.channelLabel(updates.channel())
+                            + UpdatePolicy.channelLabel(
+                                    rel == null
+                                            ? updates.channel()
+                                            : rel.preview ? "preview" : "stable")
                             + "\n"
                             + updates.message
                             + (updates.percent >= 0 ? " · " + updates.percent + "%" : "")
