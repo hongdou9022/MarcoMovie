@@ -1,5 +1,7 @@
 # CloudTV 客户端升级档案
 
+- [CT-140～144 Windows、网页账号、直播、版本与评分](android-library/ct140-144.md)。包括文档问题对照、手机平板和 TV 评分显示、旧电视网站接口兼容与[版本机制](android-library/ct143.md)。
+
 - [CT-125～132 四端弹幕、播放交接和同步复核](android-library/ct125-132.md)。包括统一分段样本、电视输入与音频对照、手机进度保存、观影事件拆分、Windows 单线重试和自动回归。真机按[当前待验证清单](android-library/待验证.md#home)记录。
 
 - [CT-124 Windows、iPhone 和 iPad 弹幕](android-library/ct124.md)。含原 CT-51、CT-52 交接、同日分期与跨段回退对照、Windows 测试包校验和 Apple 验收边界。
