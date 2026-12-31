@@ -2309,7 +2309,9 @@ public final class TvUxOptimizationChecks {
         check(
                 updateSrc.contains("hasUnknownSourcesSettingsActivity(")
                         && updateSrc.contains("直接尝试安装")
-                        && updateSrc.contains("exportVerifiedApkToDownloads()")
+                        && updateSrc.contains("exportVerifiedApkToDownloads(selected)")
+                        && updateSrc.contains("prepareInstall(selected)")
+                        && updateSrc.contains("updates.finishAction(owner)")
                         && updateSrc.contains("content://media/external/downloads")
                         && updateSrc.contains("File apkFile = updates.verifiedDownload(release)")
                         && updateSrc.contains("launchSystemInstaller()"),

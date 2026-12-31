@@ -310,6 +310,94 @@ public final class MainActivity extends Activity {
     }
 
     UpdateScreen updateScreen;
+    private volatile UpdateManager appUpdates;
+
+    void updatesReconnected() {
+        if (appUpdates != null) appUpdates.reconnected();
+    }
+
+    private void listenForUpdates() {
+        if (appUpdates == null || !foreground || isDestroyed() || isFinishing()) return;
+        appUpdates.listen(
+                () -> {
+                    if (updateScreen != null) updateScreen.refresh();
+                    maybeShowUpdate();
+                });
+        maybeShowUpdate();
+    }
+
+    private AppDialog updatePrompt;
+    private UpdateManager.Release promptedRelease;
+
+    private void maybeShowUpdate() {
+        UpdateManager updates = appUpdates;
+        if (updates == null) return;
+        UpdateManager.Release release = updates.offer();
+        boolean safe =
+                foreground
+                        && !isFinishing()
+                        && !isDestroyed()
+                        && layoutReady
+                        && current != null
+                        && current.home
+                        && !current.player
+                        && !current.directWatch
+                        && player == null
+                        && !miniMode
+                        && !inSystemPip
+                        && playbackLoading == null;
+        if (updatePrompt != null && (!safe || release != promptedRelease)) dismissUpdate();
+        if (release == null
+                || appDialog != null
+                || updatePrompt != null
+                || activeOnboarding != null
+                || RemoteNoticeManager.isAnyDialogShowing()
+                || (accountDialog != null && accountDialog.isShowing())
+                || (sourceDialog != null && sourceDialog.isShowing())
+                || !hasWindowFocus()
+                || !updates.consumeNotice(safe)) return;
+        String notes = release.notes.trim();
+        if (notes.length() > 220) notes = notes.substring(0, 220) + "…";
+        AppDialog prompt =
+                new AppDialog.Builder(this)
+                        .setTitle("发现电视新版 " + release.version)
+                        .setMessage(
+                                UpdatePolicy.channelLabel(release.preview ? "preview" : "stable")
+                                        + "  ·  "
+                                        + release.abi
+                                        + "  ·  "
+                                        + Math.max(1, (release.size + 1048575) / 1048576)
+                                        + " MB"
+                                        + (notes.isEmpty() ? "" : "\n\n" + notes))
+                        .setPositiveButton(
+                                "查看更新",
+                                (d, w) -> {
+                                    if (updates.offer() == release && foreground && player == null)
+                                        open(new Screen(() -> new UpdateScreen(this).show()), true);
+                                })
+                        .setNeutralButton("跳过此版", (d, w) -> updates.skip(release))
+                        .setNegativeButton("稍后", null)
+                        .setDefaultFocusButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                        .create();
+        promptedRelease = release;
+        updatePrompt = prompt;
+        prompt.setOnDismissListener(
+                d -> {
+                    if (updatePrompt == prompt) {
+                        updatePrompt = null;
+                        promptedRelease = null;
+                    }
+                });
+        prompt.show();
+    }
+
+    private void dismissUpdate() {
+        AppDialog old = updatePrompt;
+        updatePrompt = null;
+        promptedRelease = null;
+        if (old != null && old.isShowing()) old.dismiss();
+    }
+
     private int autoUpdateDeferCount;
     final Runnable automaticUpdate =
             new Runnable() {
@@ -322,17 +410,20 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     autoUpdateDeferCount = 0;
-                    if (current != null && current.home && appDialog == null) {
+                    if (current != null
+                            && current.home
+                            && appDialog == null
+                            && appUpdates != null) {
                         final long startNs = beginColdStartupTask("auto_update");
                         final long uiStartNs = System.nanoTime();
-                        UpdateManager updates = UpdateManager.get(MainActivity.this);
+                        UpdateManager updates = appUpdates;
                         final long[] uiUsHolder = {0L};
                         boolean started =
                                 updates.automatic(
                                         () ->
                                                 endColdStartupTask(
                                                         "auto_update", startNs, uiUsHolder[0]));
-                        if (updates.consumeNotice()) toast("发现新版，可在设置 → 软件更新查看");
+                        maybeShowUpdate();
                         uiUsHolder[0] = Math.max(0L, (System.nanoTime() - uiStartNs) / 1000L);
                         if (!started) {
                             endColdStartupTask("auto_update", startNs, uiUsHolder[0]);
@@ -1571,6 +1662,7 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle b) {
         setTheme(R.style.AppTheme);
         super.onCreate(b);
+        UpdateManager.expectStation();
         TvRouteNetwork.start(this);
         perfProcessCreateNs = System.nanoTime();
         startupCreatedAt = SystemClock.elapsedRealtime();
@@ -1716,6 +1808,10 @@ public final class MainActivity extends Activity {
         if (!privateMode && !prefs.getString("origin", "").isEmpty())
             cloudCatalogLabel = "旧版手工配置已保留但不再使用，请登录大会员账号";
         final CloudTvTvStation station = CloudTvTvStation.of(this);
+        UpdateManager updater = UpdateManager.get(this);
+        TvUpdateStation.watch(station, updater);
+        appUpdates = updater;
+        ui.post(this::listenForUpdates);
         final long g = station.generation();
         Cms.Config local = null;
         String owner = "";
@@ -3189,6 +3285,7 @@ public final class MainActivity extends Activity {
     }
 
     void open(Screen s, boolean history) {
+        if (s != null && !s.home) dismissUpdate();
         codecWarmupAllowed = false;
         dismissOnboarding();
         cancelActiveTransition();
@@ -3531,6 +3628,7 @@ public final class MainActivity extends Activity {
     }
 
     void restore(Screen s) {
+        if (s != null && s.home) ui.postDelayed(this::maybeShowUpdate, 700);
         int page = generation;
         int keys = homeKeySequence;
         ui.post(
@@ -5549,17 +5647,7 @@ public final class MainActivity extends Activity {
                         });
             }
         }
-        UpdateManager.get(this)
-                .listen(
-                        () -> {
-                            if (updateScreen != null) updateScreen.refresh();
-                            if (foreground
-                                    && current != null
-                                    && current.home
-                                    && appDialog == null
-                                    && UpdateManager.get(this).consumeNotice())
-                                toast("发现新版，可在设置 → 软件更新查看");
-                        });
+        listenForUpdates();
         ui.removeCallbacks(automaticUpdate);
         autoUpdateDeferCount = 0;
         ui.postDelayed(automaticUpdate, isTvDevice() ? TV_AUTO_UPDATE_INITIAL_DELAY_MS : 4000L);
@@ -5633,6 +5721,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        dismissUpdate();
         if (tvLogin != null) tvLogin.suspend();
         clearStartupBootGuard(getCacheDir());
         cancelActiveTransition();
@@ -5644,7 +5733,7 @@ public final class MainActivity extends Activity {
             cancelPageRequests();
             stopWeb();
         }
-        UpdateManager.get(this).listen(null);
+        if (appUpdates != null) appUpdates.listen(null);
         ui.removeCallbacks(automaticUpdate);
         if (phoneConfig != null) {
             PhoneConfigDialog session = phoneConfig;

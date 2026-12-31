@@ -133,7 +133,13 @@ public class CloudTvClientFlowChecks {
                                     .put("libraryRevision", 17)
                                     .toString();
             } else if (p.equals("pushes/claim")) claims++;
-            else if (p.equals("me/devices")) result = "[{\"id\":\"dev-a\"},{\"id\":\"dev-b\"}]";
+            else if (p.equals("me/updates")) {
+                if (!"GET".equals(e.getRequestMethod())
+                        || !input.isEmpty()
+                        || !"build=139&abi=armeabi-v7a&os=23&channel=preview"
+                                .equals(e.getRequestURI().getRawQuery())) code = 400;
+                else result = new JSONObject().put("state", "disabled").toString();
+            } else if (p.equals("me/devices")) result = "[{\"id\":\"dev-a\"},{\"id\":\"dev-b\"}]";
             else if (p.equals("me/drive-settings/device")) {
                 String tag = e.getRequestHeaders().getFirst("If-None-Match");
                 if (!e.getRequestMethod().equals("GET") || !input.isEmpty()) code = 400;
@@ -602,6 +608,28 @@ public class CloudTvClientFlowChecks {
             c.privateMode = false;
             check(ViewingLibrary.calls == 1, "private mode suppresses library revision");
             check(s.devices().length() == 2, "device list through real HTTP");
+            String updatePath = "me/updates?build=139&abi=armeabi-v7a&os=23&channel=preview";
+            check(
+                    "disabled"
+                            .equals(
+                                    s.api(s.generation(), updatePath, "GET", null, null)
+                                            .object()
+                                            .getString("state")),
+                    "authenticated TV update query");
+            for (String bad :
+                    new String[] {
+                        updatePath + "&extra=1",
+                        updatePath.replace("preview", "other"),
+                        updatePath.replace("armeabi-v7a", "../other"),
+                        updatePath.replace("os=23", "os=-1")
+                    }) {
+                try {
+                    s.api(s.generation(), bad, "GET", null, null);
+                    throw new AssertionError("unexpected update query accepted");
+                } catch (IOException rejected) {
+                    check(true, "update query allowlist");
+                }
+            }
             check(
                     s.refreshArtwork(s.generation())
                             && s.metadata().revision == 7

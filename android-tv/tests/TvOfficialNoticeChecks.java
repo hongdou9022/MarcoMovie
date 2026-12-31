@@ -183,7 +183,14 @@ public final class TvOfficialNoticeChecks {
                         settings.indexOf("private void addCrashFeedbackLink()"));
         check(
                 !main.contains("TvOfficialNotice.")
-                        && main.contains("UpdateManager.get(this).consumeNotice()")
+                        && main.contains("updates.consumeNotice(safe)")
+                        && main.contains("!current.directWatch")
+                        && main.contains("player == null")
+                        && main.contains("!miniMode")
+                        && main.contains("!inSystemPip")
+                        && main.contains("updates.skip(release)")
+                        && main.contains("setNegativeButton(\"稍后\", null)")
+                        && main.contains("new UpdateScreen(this).show()")
                         && main.contains("RemoteNoticeManager.isAnyDialogShowing()")
                         && main.contains("RemoteNoticeManager.get(this).onActivityDestroyed(this)"),
                 "TV startup retains remote notices and updates without the retired author popup");

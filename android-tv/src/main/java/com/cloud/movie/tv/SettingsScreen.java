@@ -750,7 +750,7 @@ final class SettingsScreen {
     private void tvUpdateControls() {
         final UpdateManager updates = UpdateManager.get(a);
         String installed = UpdateManager.installedVersion(a);
-        UpdateManager.Release rel = updates.available;
+        UpdateManager.Release rel = updates.offer();
         String statusDetail =
                 updates.busy
                         ? (updates.message

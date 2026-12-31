@@ -39,6 +39,7 @@ final class UpdateScreen {
     static final int INSTALL = 1401;
     final MainActivity a;
     final UpdateManager updates;
+    private final String localVersion;
     TextView status;
     private TextView heroVersionTitle;
     private TextView heroMetaSubtitle;
@@ -113,6 +114,7 @@ final class UpdateScreen {
     UpdateScreen(MainActivity host) {
         a = host;
         updates = UpdateManager.get(a);
+        localVersion = UpdateManager.installedVersion(a);
     }
 
     private GradientDrawable cardSurface(
@@ -278,7 +280,7 @@ final class UpdateScreen {
                                 updates.cancel();
                             } else if (updates.ready()) {
                                 install();
-                            } else if (updates.available != null) {
+                            } else if (updates.offer() != null) {
                                 updates.download();
                             } else {
                                 updates.check(true);
@@ -603,7 +605,7 @@ final class UpdateScreen {
                                 updates.cancel();
                             } else if (updates.ready()) {
                                 install();
-                            } else if (updates.available != null) {
+                            } else if (updates.offer() != null) {
                                 updates.download();
                             } else {
                                 updates.check(true);
@@ -847,7 +849,7 @@ final class UpdateScreen {
     }
 
     private void showFullReleaseNotesDialog() {
-        UpdateManager.Release rel = updates.available;
+        UpdateManager.Release rel = updates.offer();
         String versionTitle =
                 rel != null && rel.version != null && !rel.version.trim().isEmpty()
                         ? "版本 " + rel.version + " 完整更新内容"
@@ -874,10 +876,10 @@ final class UpdateScreen {
     }
 
     void refresh() {
-        String installedVer = UpdateManager.installedVersion(a);
+        String installedVer = localVersion;
         boolean tv = a.isTvDevice();
         String platformLabel = tv ? "Android TV 端" : "Android 手机端";
-        UpdateManager.Release rel = updates.available;
+        UpdateManager.Release rel = updates.offer();
 
         if (status != null) {
             status.setText(
@@ -1265,7 +1267,8 @@ final class UpdateScreen {
             a.toast("请等待当前任务完成");
             return;
         }
-        if (!updates.ready()) {
+        UpdateManager.Release selected = updates.offer();
+        if (selected == null || !updates.ready()) {
             a.toast("请先下载并校验新版");
             return;
         }
@@ -1280,14 +1283,14 @@ final class UpdateScreen {
                 // and keep both Settings & Save-to-Downloads one click away!
                 AppDialog dlg =
                         new AppDialog.Builder(a)
-                                .setTitle("安装 " + updates.available.version)
+                                .setTitle("安装 " + selected.version)
                                 .setMessage(
                                         hasPerAppSettings
                                                 ? "可先点击「直接尝试安装」；若电视系统拦截安装，可点击「打开授权页面」开启允许未知来源，或点击「保存到本机下载」后在电视媒体中心/电视管家中安装。"
                                                 : "该电视未提供应用级安装授权页（如小米澎湃 OS 电视）。可先点「确认安装」；若系统拦截，请前往「设置 → 账号与安全 → 安装未知来源的应用」开启允许，或点击「保存到本机下载」后在电视「媒体中心 / 电视管家」中直接安装。")
                                 .setPositiveButton(
                                         hasPerAppSettings ? "直接尝试安装" : "确认安装",
-                                        (d, n) -> prepareInstall())
+                                        (d, n) -> prepareInstall(selected))
                                 .setNeutralButton(
                                         hasPerAppSettings ? "打开授权页面" : "打开安全设置",
                                         (d, n) -> {
@@ -1297,7 +1300,7 @@ final class UpdateScreen {
                                             }
                                         })
                                 .setNegativeButton(
-                                        "保存到本机下载", (d, n) -> exportVerifiedApkToDownloads())
+                                        "保存到本机下载", (d, n) -> exportVerifiedApkToDownloads(selected))
                                 .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                                 .show();
                 Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -1316,7 +1319,7 @@ final class UpdateScreen {
                                                 a.notice("当前设备未提供授权页面，请前往系统设置开启未知来源安装，或直接尝试安装。");
                                             }
                                         })
-                                .setNeutralButton("直接尝试安装", (d, n) -> prepareInstall())
+                                .setNeutralButton("直接尝试安装", (d, n) -> prepareInstall(selected))
                                 .setNegativeButton("稍后", null)
                                 .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                                 .show();
@@ -1325,9 +1328,9 @@ final class UpdateScreen {
             } else {
                 AppDialog dlg =
                         new AppDialog.Builder(a)
-                                .setTitle("安装 " + updates.available.version)
+                                .setTitle("安装 " + selected.version)
                                 .setMessage("当前系统未提供应用级安装授权页，可先点击「确认安装」，或点击「保存到本机下载」后在文件管理器中安装。")
-                                .setPositiveButton("确认安装", (d, n) -> prepareInstall())
+                                .setPositiveButton("确认安装", (d, n) -> prepareInstall(selected))
                                 .setNeutralButton(
                                         "打开安全设置",
                                         (d, n) -> {
@@ -1336,7 +1339,7 @@ final class UpdateScreen {
                                             }
                                         })
                                 .setNegativeButton(
-                                        "保存到本机下载", (d, n) -> exportVerifiedApkToDownloads())
+                                        "保存到本机下载", (d, n) -> exportVerifiedApkToDownloads(selected))
                                 .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                                 .show();
                 Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);
@@ -1346,9 +1349,9 @@ final class UpdateScreen {
         }
         AppDialog confirmDlg =
                 new AppDialog.Builder(a)
-                        .setTitle("安装 " + updates.available.version + "？")
+                        .setTitle("安装 " + selected.version + "？")
                         .setMessage("将打开系统的安装确认页面。覆盖升级保留配置、收藏和观看记录。")
-                        .setPositiveButton("确认安装", (d, n) -> prepareInstall())
+                        .setPositiveButton("确认安装", (d, n) -> prepareInstall(selected))
                         .setNegativeButton("稍后", null)
                         .setDefaultFocusButton(DialogInterface.BUTTON_POSITIVE)
                         .show();
@@ -1398,11 +1401,13 @@ final class UpdateScreen {
     }
 
     private void showInstallBlockedDialog() {
+        UpdateManager.Release selected = updates.offer();
+        if (selected == null) return;
         new AppDialog.Builder(a)
                 .setTitle("电视系统限制了应用内直接安装")
                 .setMessage(
                         "当前电视系统拒绝直接拉起安装器。请确认已在「设置 → 账号与安全」开启「安装未知来源的应用」；也可将已校验的新版安装包保存到本机 Download 目录，直接在电视自带的「媒体中心 / 高清播放器 / 电视管家」中点击安装（无需 U 盘或电脑）。")
-                .setPositiveButton("保存到本机下载", (d, n) -> exportVerifiedApkToDownloads())
+                .setPositiveButton("保存到本机下载", (d, n) -> exportVerifiedApkToDownloads(selected))
                 .setNeutralButton(
                         "打开安全设置",
                         (d, n) -> {
@@ -1414,13 +1419,10 @@ final class UpdateScreen {
                 .show();
     }
 
-    private void exportVerifiedApkToDownloads() {
-        final UpdateManager.Release release = updates.available;
-        if (release == null || updates.busy) return;
+    private void exportVerifiedApkToDownloads(UpdateManager.Release release) {
+        UpdateManager.Website owner = updates.beginAction(release, "正在校验并保存到本机下载目录…");
+        if (owner == null) return;
         final int epoch = a.generation;
-        updates.busy = true;
-        updates.resetCancellation();
-        updates.message = "正在校验并保存到本机下载目录…";
         refresh();
         updates.worker.execute(
                 () -> {
@@ -1430,7 +1432,8 @@ final class UpdateScreen {
                         String savedPath = saveApkToPublicDownloads(a, apkFile, fileName);
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishAction(owner) || release != updates.offer())
+                                        return;
                                     updates.message = "安装包已保存到 " + savedPath;
                                     refresh();
                                     if (!a.isFinishing() && epoch == a.generation) {
@@ -1447,7 +1450,9 @@ final class UpdateScreen {
                     } catch (final Exception error) {
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishAction(owner)) return;
+                                    if (epoch != a.generation || a.isFinishing() || a.isDestroyed())
+                                        return;
                                     if (error instanceof UpdateManager.PackageStateUnavailable)
                                         updates.message = error.getMessage();
                                     else
@@ -1456,7 +1461,7 @@ final class UpdateScreen {
                                                         ? "保存安装包失败，请检查存储权限或使用 U 盘 / 局域网安装"
                                                         : "安装包校验失败，请重新下载";
                                     refresh();
-                                    a.notice("保存到本机下载目录失败：" + a.message(error));
+                                    a.notice("保存到本机下载目录失败，请检查更新状态及存储权限");
                                 });
                     }
                 });
@@ -1534,13 +1539,10 @@ final class UpdateScreen {
         out.flush();
     }
 
-    void prepareInstall() {
-        final UpdateManager.Release release = updates.available;
-        if (release == null || updates.busy) return;
+    private void prepareInstall(UpdateManager.Release release) {
+        UpdateManager.Website owner = updates.beginAction(release, "正在核对安装包…");
+        if (owner == null) return;
         final int epoch = a.generation;
-        updates.busy = true;
-        updates.resetCancellation();
-        updates.message = "正在核对安装包…";
         refresh();
         updates.worker.execute(
                 () -> {
@@ -1548,8 +1550,9 @@ final class UpdateScreen {
                         updates.verifiedDownload(release);
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
-                                    if (!a.foreground
+                                    if (!updates.finishAction(owner)) return;
+                                    if (release != updates.offer()
+                                            || !a.foreground
                                             || a.isFinishing()
                                             || a.isDestroyed()
                                             || epoch != a.generation
@@ -1575,7 +1578,9 @@ final class UpdateScreen {
                     } catch (Exception error) {
                         a.ui.post(
                                 () -> {
-                                    updates.busy = false;
+                                    if (!updates.finishAction(owner)) return;
+                                    if (epoch != a.generation || a.isFinishing() || a.isDestroyed())
+                                        return;
                                     updates.message =
                                             error instanceof UpdateManager.PackageStateUnavailable
                                                     ? error.getMessage()
