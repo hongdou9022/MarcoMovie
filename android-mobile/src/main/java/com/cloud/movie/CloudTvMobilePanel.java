@@ -101,6 +101,8 @@ final class CloudTvMobilePanel {
                                 // A 304 can make a restored profile usable after /me. Do not
                                 // reopen or restart an already playing direct-watch page.
                                 if (!drive) MobileDetailScreen.mediaSettingsReady(a);
+                                if (!drive && a.mobilePlayerOverlay != null)
+                                    a.mobilePlayerOverlay.mediaSettingsReady();
                                 if (refresh && drive) {
                                     NetdiskStore.websiteChanged();
                                     AccountPanel.refreshActivePage();

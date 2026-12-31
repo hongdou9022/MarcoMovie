@@ -53,10 +53,18 @@ final class TmdbService {
     static final class DetailCallback implements Callback<EnrichedMeta> {
         final Callback<EnrichedMeta> done;
         final RatingProgress rating;
+        final boolean ratingsOnly;
 
         DetailCallback(Callback<EnrichedMeta> done, RatingProgress rating) {
             this.done = done;
             this.rating = rating;
+            ratingsOnly = false;
+        }
+
+        DetailCallback(RatingProgress rating, Runnable complete) {
+            this.done = ignored -> complete.run();
+            this.rating = rating;
+            ratingsOnly = true;
         }
 
         @Override public void onResult(EnrichedMeta meta) {
@@ -1596,6 +1604,8 @@ final class TmdbService {
         double vote = vote(detail);
         if (vote <= 0) vote = vote(hit);
         if (vote > 0) matched(a, callback, id, isTv, vote);
+        if (callback instanceof DetailCallback && ((DetailCallback) callback).ratingsOnly)
+            return null;
         String title =
                 detail.optString(
                         isTv ? "name" : "title",
@@ -1863,6 +1873,11 @@ final class TmdbService {
                             return;
                         }
                         matched(a, callback, id, isTv, vote(hit));
+                        if (callback instanceof DetailCallback
+                                && ((DetailCallback) callback).ratingsOnly && !profile.tmdb) {
+                            postStrictDetail(a, ticket, scope, callback, null);
+                            return;
+                        }
                         final EnrichedMeta meta =
                                 fetchEnrichedMetaSync(a, id, isTv, targetSeason, lang, hit,
                                         profile, callback);

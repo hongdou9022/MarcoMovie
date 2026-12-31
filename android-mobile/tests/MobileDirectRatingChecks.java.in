@@ -11,7 +11,7 @@ import org.json.*;
 
 // SDK UI, account and HTTP boundaries only. No user credentials, device, DNS or live providers.
 final class MainActivity extends android.app.Activity {
-    int generation, engineEpoch;
+    int generation, engineEpoch, fullscreenPlaybackSession;
     boolean privateMode;
     Cms.Config config;
     Object current = new Object();
@@ -179,6 +179,86 @@ public final class MobileDirectRatingChecks {
     static void verifyScore(MobileDirectRatingChecks p) {
         require("8.4/86/86%".equals(p.labels), "three formatted scores: "+p.labels);
         require(p.ratingState.tmdbScore==8.372 && !p.ratingState.listTmdb, "direct precision");
+    }
+
+    static void fullscreen(MainActivity a) throws Exception {
+        requests.clear();
+        S.profile=MobileWebsiteMetadata.EMPTY;
+        Cms.Site site=new Cms.Site();
+        site.key="fixture-cms";
+        Cms.Episode ep=new Cms.Episode();
+        int[] intro={0};
+        MobileFullscreenRatings full=new MobileFullscreenRatings(a,site,film(),ep,
+                (id,tv) -> {require(id==27205 && !tv,"wrong intro"); intro[0]++;}, () -> {});
+        full.refresh();
+        a.drain();
+        require(requests.isEmpty(),"full screen waits for settings");
+        S.profile=settings(100,true);
+        full.refresh();
+        full.refresh();
+        a.drain();
+        String expected="TMDB 8.4  ·  MDBList 86  ·  烂番茄 86%";
+        require(full.visibleText(false,false,false,false).isEmpty(),"auto-hidden player");
+        require(full.visibleText(true,true,false,false).isEmpty(),"locked");
+        require(full.visibleText(true,false,true,false).isEmpty(),"mini");
+        require(full.visibleText(true,false,false,true).isEmpty(),"PiP");
+        a.fullscreenPlaybackSession++; // in-place engine swap retains the same work
+        require(expected.equals(full.visibleText(true,false,false,false)),"reveal after late config");
+        full.refresh();
+        a.drain();
+        require(requests.equals(Arrays.asList(search,movie,list)) && intro[0]==1,
+                "one match for settings, intro and ratings "+requests);
+        require(MobileFullscreenRatings.fits(302,100.1f,188.1f,12)
+                && !MobileFullscreenRatings.fits(301,100.1f,188.1f,12)
+                && !MobileFullscreenRatings.fits(400,380,100,12),"header space");
+        System.out.println("PASS fullscreen late settings, one search, auto-hide/lock/mini/PiP, "+expected);
+
+        requests.clear();
+        S.profile=settings(101,true);
+        full.refresh();
+        a.jobs.remove().run();
+        full.close(); // PlayerChrome.switchEpisode, before incoming resolution completes
+        a.fullscreenPlaybackSession++;
+        a.drain();
+        require(full.visibleText(true,false,false,false).isEmpty() && !requests.contains(list),
+                "old playback callback ignored");
+        full.close();
+        requests.clear();
+        Cms.Video tv=film();
+        tv.title="示例剧"; tv.tag="电视剧"; tv.tmdbSeriesId="27205";
+        full=new MobileFullscreenRatings(a,site,tv,ep,null,() -> {});
+        full.refresh();
+        a.drain();
+        require(requests.size()==2 && requests.contains("/3/tv/27205")
+                && requests.contains("/tmdb/show/27205"),"typed show, no season calls");
+        require("TMDB 7.5  ·  MDBList 73  ·  烂番茄 77%".equals(full.visibleText(true,false,false,false)),
+                "show after switch");
+        S.epoch++;
+        require(full.visibleText(true,false,false,false).isEmpty(),"old owner cannot reveal");
+        requests.clear();
+        S.profile=settings(102,true);
+        full.refresh();
+        a.drain();
+        require(requests.isEmpty(),"account switched");
+        full.close();
+
+        ep.media=new JSONObject().put("_tmdbId",27205).put("_isTv",false);
+        full=new MobileFullscreenRatings(a,site,film(),ep,null,() -> {});
+        full.refresh();
+        a.drain();
+        require(requests.equals(Arrays.asList(list,movie))
+                && expected.equals(full.visibleText(true,false,false,false)),"inline ID skips search");
+        full.close();
+        require(full.visibleText(true,false,false,false).isEmpty(),"closed player");
+        requests.clear();
+        S.profile=settings(103,true);
+        for (String source : new String[]{"live","download","qa_fixture"}) {
+            site.key=source;
+            new MobileFullscreenRatings(a,site,film(),ep,null,() -> {}).refresh();
+            a.drain();
+        }
+        require(requests.isEmpty(),"no live/download/QA requests");
+        System.out.println("PASS fullscreen switch, episode handoff, no season artwork, owner and source gates");
     }
 
     public static void main(String[] args) throws Exception {
@@ -373,5 +453,6 @@ public final class MobileDirectRatingChecks {
         a.drain();
         require("//".equals(p.labels),"switched item ignored old result");
         System.out.println("PASS account rotation, owner-specific cache and late title callback");
+        fullscreen(a);
     }
 }
