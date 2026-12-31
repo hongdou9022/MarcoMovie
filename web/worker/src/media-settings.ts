@@ -31,12 +31,22 @@ function allowed(o:any, fields:string[]) {
 }
 function proxy(v:unknown) {
   if (v==="") return "";
-  if (typeof v!=="string" || v.length>1024 || /[\s\\?#@]/.test(v)) return fail(400,"invalid_metadata_proxy");
+  if (typeof v!=="string" || v.length>1024 || !/^https:\/\/[^/]/.test(v) ||
+      /[\s\x00-\x1f\x7f\\?#@|^]|%(?![a-f\d]{2})/i.test(v)) return fail(400,"invalid_metadata_proxy");
   try {
     const u = new URL(v);
-    if (!v.startsWith("https://") || !u.host || u.username || u.password || u.port==="0")
-      throw Error();
-    return u.href.replace(/\/+$/,"");
+    // A URL that java.net.URI cannot parse as a server address invalidates
+    // the entire profile, including the unrelated MDBList credential.
+    const host=u.hostname.replace(/\.$/,""), normalized=u.href.replace(/\/+$/,"");
+    if (!host || u.username || u.password || u.port==="0" || normalized.length>1024 ||
+        /[\[\]]/.test(u.pathname)) throw Error();
+    // URL canonicalizes IPv4, bracketed IPv6 and international domain names.
+    if (!host.startsWith("[") && !/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      const labels=host.split(".");
+      if (host.length>253 || (labels.length>1 && !/^[a-z]/.test(labels[labels.length-1])) ||
+          labels.some(label=>!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw Error();
+    }
+    return normalized;
   } catch { return fail(400,"invalid_metadata_proxy"); }
 }
 function update(before:MediaSettings, body:any) {
@@ -119,10 +129,12 @@ export function mediaSettingsRoutes(app:Hono<AppEnv>) {
   app.get(base+"/device",async c=>{
     const a=managedDeviceOwner(c);
     const row=await siteMetadata(c), rev=row?.revision??0;
-    // Discard pre-upgrade private responses even if both revisions are equal.
-    if (await deviceTag(c,"media-3",rev)) return c.body(null,304);
+    // Legacy TV clients reject the entire profile if it contains MDBList.
+    const tv=a.kind==="android_tv", tvRatings=tv && c.req.header("X-CloudTV-Media")==="2";
+    if (tv) c.header("Vary","X-CloudTV-Media",{append:true});
+    if (await deviceTag(c,tvRatings?"media-3-tv2":"media-3",rev)) return c.body(null,304);
     const p=row?await profile(c,row.user_id,row):initial();
     return c.json({schemaVersion:1,revision:rev,tmdb:toDevice(p.tmdb),
-      ...(a.kind==="android_tv"?{}:{mdblist:toDevice(p.mdblist),ratings:p.ratings})});
+      ...(tv&&!tvRatings?{}:{mdblist:toDevice(p.mdblist),ratings:p.ratings})});
   });
 }

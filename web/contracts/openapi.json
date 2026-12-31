@@ -3385,6 +3385,16 @@
               "minLength": 1
             },
             "in": "header"
+          },
+          {
+            "name": "X-CloudTV-Media",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2",
+            "description": "Only android_tv opts in with the exact value 2, including on retries. Missing or unknown values select TMDB only. Other clients ignore this header.",
+            "in": "header"
           }
         ],
         "responses": {
@@ -3403,7 +3413,14 @@
                   "type": "string",
                   "minLength": 1
                 },
-                "description": "Schema, account, client kind and settings revision"
+                "description": "Account, client kind, settings revision and negotiated projection. TV tags for TMDB only and full settings are distinct."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Includes X-CloudTV-Media on Android TV."
               }
             }
           },
@@ -3421,12 +3438,28 @@
             "description": "Requires a bound Android, iOS or Windows VIP device."
           },
           "304": {
-            "description": "The authorized device already has the current settings."
+            "description": "The authorized device already has the current settings.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Account, client kind, settings revision and negotiated projection. TV tags for TMDB only and full settings are distinct."
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Includes X-CloudTV-Media on Android TV."
+              }
+            }
           }
         },
         "x-authorization": "bound-android-ios-or-windows",
         "x-required-role": "vip",
-        "description": "Only Android phones, tablets, TVs, iPhones, iPads and Windows desktops bound to the signed-in VIP account. No shared caching. Inherits the administrator profile. Legacy member settings are ignored. TV receives TMDB only. Phones, tablets and Windows also receive MDBList and rating visibility. Only enabled providers include a key."
+        "description": "Only Android phones, tablets, TVs, iPhones, iPads and Windows desktops bound to the signed-in VIP account. No shared caching. Inherits the administrator profile. Legacy member settings are ignored. Phones, tablets, Windows and Android TV with X-CloudTV-Media: 2 receive TMDB, MDBList and rating visibility. Other Android TV requests receive TMDB only. Both projections use schemaVersion 1. Only enabled providers include a key."
       }
     },
     "/api/v2/me/drive-settings": {

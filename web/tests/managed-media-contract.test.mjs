@@ -47,6 +47,14 @@ test("administrator metadata is inherited by VIP devices, masked on the Web and 
   assert.ok(device.responses[403]);
   assert.deepEqual(device.security, [{ bearer: [] }]);
   assert.ok(device.responses["304"]);
+  const header=device.parameters.find(p=>p.name==="X-CloudTV-Media");
+  assert.equal(header.in,"header");
+  assert.equal(header.required,false);
+  assert.equal(header.example,"2");
+  assert.match(header.description,/android_tv/);
+  assert.match(device.responses[200].headers.Vary.description,/X-CloudTV-Media/);
+  assert.deepEqual(device.responses[304].headers,device.responses[200].headers);
+  assert.equal(spec.paths[drives+"/device"].get.parameters.some(p=>p.name===header.name),false);
   const projections = schemas.DeviceMediaSettings.oneOf.map(v => v.required.slice().sort());
   assert.deepEqual(projections[0], ["revision", "schemaVersion", "tmdb"]);
   assert.deepEqual(projections[1], ["mdblist", "ratings", "revision", "schemaVersion", "tmdb"]);

@@ -6,12 +6,15 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/idna"
 )
 
 type accountProvider struct {
@@ -123,33 +126,63 @@ func accountMediaAllowed(v any, fields ...string) M {
 }
 
 var accountMediaKey = regexp.MustCompile("^[A-Za-z0-9._~-]+$")
+var accountMediaHostLabel = regexp.MustCompile("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 func accountMediaProxy(v any) string {
 	if v == "" {
 		return ""
 	}
 	s, ok := v.(string)
-	if !ok || accountLength(s) > 1024 || strings.ContainsAny(s, "\\?#@") || strings.IndexFunc(s, unicode.IsSpace) >= 0 || !strings.HasPrefix(s, "https://") {
+	if !ok || accountLength(s) > 1024 || strings.ContainsAny(s, "\\?#@|^") || strings.IndexFunc(s, unicode.IsSpace) >= 0 || !strings.HasPrefix(s, "https://") {
 		fail(400, "invalid_metadata_proxy")
 	}
 	u, e := url.Parse(s)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Port() == "0" {
 		fail(400, "invalid_metadata_proxy")
 	}
+	// An invalid java.net.URI host makes Android reject the entire profile.
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	ipv6 := strings.Contains(host, ":")
+	if ipv6 != strings.HasPrefix(u.Host, "[") || (ipv6 && ip == nil) {
+		fail(400, "invalid_metadata_proxy")
+	}
+	if ipv6 {
+		host = "[" + host + "]"
+	} else if ip == nil {
+		if strings.IndexFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+			host, e = idna.Lookup.ToASCII(host)
+		}
+		domain := strings.TrimSuffix(host, ".")
+		if e != nil || len(domain) > 253 {
+			fail(400, "invalid_metadata_proxy")
+		}
+		labels := strings.Split(domain, ".")
+		for _, label := range labels {
+			if !accountMediaHostLabel.MatchString(label) {
+				fail(400, "invalid_metadata_proxy")
+			}
+		}
+		// A multi-label, non-IP hostname must end in a label starting with a letter.
+		if first := labels[len(labels)-1][0]; len(labels) > 1 && first >= '0' && first <= '9' {
+			fail(400, "invalid_metadata_proxy")
+		}
+	}
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
 			fail(400, "invalid_metadata_proxy")
 		}
+		if n != 443 {
+			host += ":" + strconv.Itoa(n)
+		}
 	}
-	u.Host = strings.ToLower(u.Host)
-	if u.Port() == "443" {
-		u.Host = strings.TrimSuffix(u.Host, ":443")
+	u.Host = host
+	normalized := strings.TrimRight(u.String(), "/")
+	if len(normalized) > 1024 || strings.ContainsAny(u.EscapedPath(), "[]") {
+		fail(400, "invalid_metadata_proxy")
 	}
-	if u.Path == "" {
-		u.Path = "/"
-	}
-	return strings.TrimRight(u.String(), "/")
+	return normalized
 }
 func accountMediaUpdate(old accountMedia, raw M) accountMedia {
 	b := accountMediaAllowed(raw, "revision", "tmdb", "mdblist", "ratings")
@@ -329,7 +362,15 @@ func (s *Server) mediaSettingsRoutes(m *http.ServeMux) {
 		// Member profiles from older Go versions stay stored but never supply devices.
 		row := one(c.DB, "SELECT m.user_id,m.revision,m.ciphertext,m.updated_at FROM users u JOIN account_media_settings m ON m.user_id=u.id WHERE u.role='admin' AND u.enabled=1")
 		rev := num(row["revision"])
-		if privateDeviceTag(c, "media-3", rev) {
+		// Legacy TV clients reject the entire profile if it contains MDBList.
+		schema, ratings := "media-3", kind != "android_tv"
+		if kind == "android_tv" {
+			c.W.Header().Add("Vary", "X-CloudTV-Media")
+			if versions := c.R.Header.Values("X-CloudTV-Media"); len(versions) == 1 && versions[0] == "2" {
+				schema, ratings = "media-3-tv2", true
+			}
+		}
+		if privateDeviceTag(c, schema, rev) {
 			return nil
 		}
 		p := accountMediaOpen(c, str(row["user_id"]), row)
@@ -340,7 +381,7 @@ func (s *Server) mediaSettingsRoutes(m *http.ServeMux) {
 			tm["language"] = p.TMDB.Language
 		}
 		out := M{"schemaVersion": 1, "revision": rev, "tmdb": tm}
-		if kind != "android_tv" {
+		if ratings {
 			out["mdblist"] = accountDeviceProvider(p.MDBList.Mode, p.MDBList.APIKey)
 			out["ratings"] = p.Ratings
 		}
