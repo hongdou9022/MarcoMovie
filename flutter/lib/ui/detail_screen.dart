@@ -3,6 +3,7 @@ import '../core/windows_routes.dart';
 import '../core/danmu/windows_danmu_context.dart';
 import '../core/windows_library.dart' show WindowsBindings;
 import 'windows/windows_sources.dart';
+import 'windows/windows_score_badges.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';

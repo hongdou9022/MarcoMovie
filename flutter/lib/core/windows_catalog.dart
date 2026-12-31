@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'artwork/hero_artwork_coordinator.dart';
 import 'cms_parser.dart';
 import 'models.dart';
@@ -24,7 +25,8 @@ class WindowsCatalog {
   void Function()? onDrivesChanged;
   TmdbUserConfig tmdb = const TmdbUserConfig(enabled: false);
   Map<String, bool> ratings = {};
-  WindowsRatings? scores;
+  final ratingProvider = ValueNotifier<WindowsRatings?>(null);
+  WindowsRatings? get scores => ratingProvider.value;
   String driveStatus = '未读取，使用本机授权';
   String mediaStatus = '尚未取得网站配置';
   static bool managed(CmsSite s) =>
@@ -185,7 +187,7 @@ class WindowsCatalog {
         : '网站优先 · ${values.keys.join('、')}，其他使用本机授权';
   }
 
-  void applyMedia(Map data) {
+  void applyMedia(Map data, {RatingRead? read}) {
     if (data['schemaVersion'] != 1 || data['revision'] is! int) {
       throw const FormatException();
     }
@@ -217,7 +219,7 @@ class WindowsCatalog {
         data['mdblist']?['mode'] == 'enabled' ? data['mdblist']['apiKey'] : '';
     tmdb = next;
     ratings = flags;
-    scores = WindowsRatings(next, key, flags);
+    ratingProvider.value = WindowsRatings(next, key, flags, read: read);
     mediaStatus = [
       tmdb.isConfigured ? '管理员提供 TMDB · ${tmdb.language}' : '管理员未开启 TMDB',
       if (key.isNotEmpty) 'MDBList 已启用'

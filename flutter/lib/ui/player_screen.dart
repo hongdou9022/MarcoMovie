@@ -16,6 +16,7 @@ import '../core/anime4k_controller.dart';
 import '../core/bluray_iso_proxy.dart';
 import '../core/cast_service.dart';
 import '../core/windows_routes.dart';
+import 'windows/windows_score_badges.dart';
 import '../core/windows_library.dart' show WindowsPlaybackStart;
 import '../core/catpaw_host.dart';
 import '../core/cms_client.dart';
@@ -13163,6 +13164,10 @@ class _PlayerScreenState extends State<PlayerScreen>
         _winQualityController.isAvailableForPlayer(_player);
     return DesktopPlayerHud(
       embedded: widget.embedded,
+      ratings: Platform.isWindows && !_isLiveStream && !_isPrivateBackdrop &&
+              !WindowsDanmuContext.isPersonalFile(_currentEpisode)
+          ? WindowsScoreBadges(storage: widget.storage, site: _activeSite, video: _activeVideo)
+          : null,
       isFavorite: _isFavorite,
       onToggleFavorite: Platform.isWindows && !_isLiveStream
           ? () => unawaited(_handleFavoriteTap(null)) : null,

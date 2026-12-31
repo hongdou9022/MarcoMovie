@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'artwork/canonical_artwork_matcher.dart';
 import 'artwork/hero_artwork_coordinator.dart';
+import 'models.dart';
 
 typedef RatingRead = Future<Map> Function(Uri uri, Map<String, String> headers);
 
@@ -17,15 +19,112 @@ class WindowsRatings {
   final RatingRead _read;
   final _cache = <String, Future<Map<String, String>>>{};
 
+  // Artwork may come from Douban or a cached site poster. A managed player
+  // must not depend on poster scraping to resolve a typed rating identity.
+  Future<Map<String, String>> forVideo(CmsVideo video,
+      {ResolvedMediaIdentity? artwork}) {
+    if (artwork?.source == 'tmdb' &&
+        RegExp(r'^(movie|tv):[1-9]\d*$').hasMatch(artwork!.externalId)) {
+      return lookup(artwork);
+    }
+    final title = video.title.trim();
+    if (!tmdb.isConfigured ||
+        title.isEmpty ||
+        title.length > 120 ||
+        RegExp(r'[\x00-\x1f\\/?&]|(?:token|password|apikey)=',
+                caseSensitive: false)
+            .hasMatch(title) ||
+        flags['tmdb'] == false &&
+            (key.isEmpty ||
+                flags['mdblist'] == false && flags['rotten'] == false)) {
+      return Future.value(const {});
+    }
+    final q = CanonicalMediaQuery.parse(title: title, yearHint: video.year);
+    if (q.coreTitle.isEmpty) return Future.value(const {});
+    final tv = q.preferTv ||
+        RegExp(r'综艺|电视剧|连续剧|番剧|更新至|全\d+集')
+            .hasMatch('${video.tag} ${video.remarks}') ||
+        video.lines.any((l) =>
+            l.episodes.length > 1 &&
+            l.episodes.any((e) =>
+                !e.nameIsGenerated &&
+                RegExp(r'第\s*\d+\s*[集期]').hasMatch(e.name)));
+    final kind = tv ? 'tv' : 'movie';
+    return _memo('search:$kind:${q.year}:${q.cleanedTitle}', () async {
+      final url = Uri.parse('${tmdb.normalizedApiBaseUrl}/3/search/$kind')
+          .replace(queryParameters: {
+        'query': q.cleanedTitle,
+        'language': tmdb.normalizedLanguage,
+        if (q.year != null) (tv ? 'first_air_date_year' : 'year'): '${q.year}',
+        if (!tmdb.isBearerToken) 'api_key': tmdb.bearerToken,
+      });
+      if (url.scheme != 'https') return const {};
+      try {
+        final page = await _read(url, {
+          if (tmdb.isBearerToken) 'Authorization': 'Bearer ${tmdb.bearerToken}'
+        });
+        final rows = page['results'];
+        if (rows is! List) return const {};
+        final matches = <String>{};
+        for (final item in rows.whereType<Map>()) {
+          final date = item[tv ? 'first_air_date' : 'release_date'];
+          if (q.year != null &&
+              (date is! String || !date.startsWith('${q.year}-'))) {
+            continue;
+          }
+          final names = [
+            item[tv ? 'name' : 'title'],
+            item[tv ? 'original_name' : 'original_title']
+          ];
+          if (!names.whereType<String>().any((s) =>
+              CanonicalArtworkMatcher.normalizeCoreTitle(s) == q.coreTitle)) {
+            continue;
+          }
+          final id = '${item['id']}';
+          if (RegExp(r'^[1-9]\d*$').hasMatch(id)) matches.add(id);
+        }
+        if (matches.length != 1) return const {};
+        return lookup(ResolvedMediaIdentity(
+            source: 'tmdb',
+            externalId: '$kind:${matches.single}',
+            matchedTitle: q.cleanedTitle,
+            matchedYear: q.year?.toString() ?? '',
+            isTv: tv));
+      } catch (_) {
+        return const {};
+      }
+    });
+  }
+
+  final _failedAt = <String, DateTime>{};
+  Future<Map<String, String>> _memo(
+      String id, Future<Map<String, String>> Function() fetch) {
+    final failed = _failedAt[id];
+    if (failed != null &&
+        DateTime.now().difference(failed) >= const Duration(minutes: 1)) {
+      _cache.remove(id);
+      _failedAt.remove(id);
+    }
+    if (_cache.length >= 100 && !_cache.containsKey(id)) {
+      _failedAt.remove(_cache.keys.first);
+      _cache.remove(_cache.keys.first);
+    }
+    return _cache.putIfAbsent(
+        id,
+        () => fetch().then((values) {
+              if (values.isEmpty && _cache.containsKey(id)) {
+                _failedAt[id] = DateTime.now();
+              }
+              return values;
+            }));
+  }
+
   Future<Map<String, String>> lookup(ResolvedMediaIdentity id) {
     final match = RegExp(r'^(tv|movie):([1-9]\d*)$').firstMatch(id.externalId);
     if (id.source != 'tmdb' || match == null || (match[1] == 'tv') != id.isTv) {
       return Future.value(const {});
     }
-    if (_cache.length >= 100 && !_cache.containsKey(id.externalId)) {
-      _cache.remove(_cache.keys.first);
-    }
-    return _cache.putIfAbsent(id.externalId, () => _load(id.isTv, match[2]!));
+    return _memo(id.externalId, () => _load(id.isTv, match[2]!));
   }
 
   Future<Map<String, String>> _load(bool tv, String number) async {

@@ -221,6 +221,7 @@ class DesktopPlayerHud extends StatefulWidget {
   final bool embedded;
   final double topSafeInset;
   final String title;
+  final Widget? ratings;
   final bool playing;
   final bool isLive;
   final bool isFullscreen;
@@ -281,6 +282,7 @@ class DesktopPlayerHud extends StatefulWidget {
     required this.embedded,
     this.topSafeInset = 0.0,
     required this.title,
+    this.ratings,
     required this.playing,
     required this.isLive,
     this.isFullscreen = false,
@@ -403,6 +405,11 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
               color: widget.isFavorite ? Colors.pinkAccent : Colors.white,
             ),
           );
+    Widget withRatings(Widget header) => widget.ratings == null ? header : Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [header, widget.ratings!],
+    );
     if (widget.embedded) {
       return ExcludeFocus(
         child: Stack(
@@ -415,7 +422,7 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: withRatings(Text(
                       widget.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -423,7 +430,7 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
                       ),
-                    ),
+                    )),
                   ),
                   if (favorite != null) favorite,
                   IconButton(
@@ -697,9 +704,9 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                     24,
                     24,
                   ),
-                  child: favorite == null
+                  child: withRatings(favorite == null
                       ? widget.topHeader
-                      : Row(children: [Expanded(child: widget.topHeader), favorite]),
+                      : Row(children: [Expanded(child: widget.topHeader), favorite])),
                 ),
               ),
             ),
