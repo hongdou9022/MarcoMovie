@@ -12,6 +12,41 @@ part 'windows_search.dart';
 /// An automatic jump must have one playable target. The ordinal of a missing
 /// episode is not an identifier, particularly after a source reorders its list.
 class WindowsEpisodes {
+  static final _opaque = RegExp(
+      r'^local-[a-f0-9]{8}-[a-f0-9]{4}-3[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$');
+  static bool isOpaque(String id) => _opaque.hasMatch(id);
+
+  // Android LibraryWire.localEpisode uses UUID.nameUUIDFromBytes. Index is
+  // only one input to that fingerprint; it is never a fallback by itself.
+  static String localId(String vod, String label, int index) {
+    final bytes = md5
+        .convert(utf8.encode('$vod\n${label.trim()}\n$index'))
+        .bytes
+        .toList();
+    bytes[6] = (bytes[6] & 15) | 48;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final s = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return 'local-${s.substring(0, 8)}-${s.substring(8, 12)}-${s.substring(12, 16)}-${s.substring(16, 20)}-${s.substring(20)}';
+  }
+
+  static String caption(String id) {
+    if (id.startsWith('local-')) return '分集待匹配';
+    if (id == 'feature') return '正片';
+    final date =
+        RegExp(r'^d(\d{8})(?:-(a|b|extra|pure|full))?$').firstMatch(id);
+    if (date != null) {
+      const suffix = {
+        'a': '上',
+        'b': '下',
+        'extra': '加更',
+        'pure': '纯享',
+        'full': '完整版'
+      };
+      return '${date[1]}${suffix[date[2]] ?? ''}';
+    }
+    return id.replaceFirstMapped(RegExp(r'^ep-(\d+)$'), (m) => '第${m[1]}集');
+  }
+
   /// Reuse the current object if still present. After a refresh, only an
   /// unambiguous pair of label and address can stand in for that object.
   static int? playingIndex(List<CmsEpisode> episodes, CmsEpisode playing) {
@@ -23,7 +58,8 @@ class WindowsEpisodes {
     int? found;
     for (var i = 0; i < episodes.length; i++) {
       final candidate = episodes[i];
-      if (candidate.name != playing.name || candidate.url != playing.url) continue;
+      if (candidate.name != playing.name || candidate.url != playing.url)
+        continue;
       if (found != null) return null;
       found = i;
     }
@@ -37,6 +73,9 @@ class WindowsEpisodes {
         'director',
       if (RegExp(r'加长版|加長版|extended\s*(?:cut|edition)').hasMatch(label))
         'extended',
+      if (RegExp(r'沉浸版|沉浸式').hasMatch(label)) 'immersive',
+      if (RegExp(r'加更|抢鲜版|抢先版').hasMatch(label)) 'bonus',
+      if (RegExp(r'剪辑版|剪輯版').hasMatch(label)) 'edit',
       if (RegExp(r'番外').hasMatch(label)) 'extra',
       if (RegExp(r'特别篇|特別篇|特别版|特別版|\bsp\b|\bspecial\b').hasMatch(label))
         'special',
@@ -141,6 +180,16 @@ class WindowsEpisodes {
       if (!sameLine(h.title, h.line, line.name)) continue;
       final same =
           h.lineId.isNotEmpty ? h.lineId == line.id : h.line == line.name;
+      if (isOpaque(h.episode)) {
+        for (var j = 0; j < line.episodes.length; j++) {
+          final e = line.episodes[j];
+          if (!e.nameIsGenerated &&
+              e.name.trim().isNotEmpty &&
+              e.url.trim().isNotEmpty &&
+              localId(h.id, e.name, j) == h.episode) return (i, j);
+        }
+        continue;
+      }
       final index = find(line, h.episode,
           mediaId: same ? h.effectiveMediaId : '', exactLabel: same);
       if (index != null) return (i, index);

@@ -2760,6 +2760,30 @@ class _AdaptiveShellState extends State<AdaptiveShell>
         setState(() => _ohosLibrarySelection = (site, video));
         return;
       }
+      final library = widget.storage.windowsLibrary;
+      if (Platform.isWindows && history != null && library?.disputed(history) == true) {
+        // A known conflict needs no detail/network request to be reviewed.
+        unawaited(showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('此集进度待确认'),
+            content: const Text('请在“追剧与同步”核对进度，也可以打开详情手动选集。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('手动选集')),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('核对进度')),
+            ],
+          ),
+        ).then((review) {
+          if (!mounted || review == null || widget.storage.windowsLibrary != library) return;
+          if (review) {
+            _librarySegment = 3;
+            _windowsNavigate('library');
+          } else {
+            _openVideoDetail(matched!, video, windowsMedia: library?.cardMedia(history), reviewOnly: true);
+          }
+        }));
+        return;
+      }
       _openVideoDetail(
         matched,
         video,
@@ -4589,6 +4613,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
     CmsSite site,
     CmsVideo video, {
     String? windowsMedia,
+    bool reviewOnly = false,
     BuildContext? sourceContext,
     double sourceRadius = 14.0,
     String? sourceCardId,
@@ -4679,14 +4704,18 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _categoryAbort!.complete();
       setState(() => _loadingMore = false);
     }
+    final cached = Platform.isWindows && widget.storage.windowsLibrary?.owns(site.key) == true
+        ? widget.client.peekFreshCachedDetail(site, video)
+        : null;
     Widget detailBuilder(BuildContext _) => DetailScreen(
           windowsMedia: windowsMedia,
           site: site,
-          initialVideo: video,
+          initialVideo: cached != null && cached.id == video.id &&
+              WindowsEpisodes.sameVideo(video, cached) ? cached : video,
           client: widget.client,
           storage: widget.storage,
           initialSources: initialSources,
-          playOnOpen: playOnOpen || (Platform.isWindows &&
+          playOnOpen: playOnOpen || (!reviewOnly && Platform.isWindows &&
               site.subscriptionId.startsWith('cloudtv-managed:') &&
               !CspBridge.isBannerNoticeSite(site) &&
               !CuratedDiscoveryService.isCuratedSite(site)),

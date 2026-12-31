@@ -2873,7 +2873,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           setState(() {
             _position = Duration(milliseconds: targetMs);
           });
-          _seekPlayer(Duration(milliseconds: targetMs));
+          _seekPlayer(Duration(milliseconds: targetMs), resuming: true);
           _showHud(
             '已为您续播至 ${_formatDuration(Duration(milliseconds: targetMs))}',
           );
@@ -2881,7 +2881,7 @@ class _PlayerScreenState extends State<PlayerScreen>
           Future.delayed(const Duration(milliseconds: 550), () {
             if (!mounted || sessionAtSeek != _playSession) return;
             if (_position.inMilliseconds < targetMs - 3000) {
-              _seekPlayer(Duration(milliseconds: targetMs));
+              _seekPlayer(Duration(milliseconds: targetMs), resuming: true);
             }
           });
         }
@@ -7384,7 +7384,8 @@ class _PlayerScreenState extends State<PlayerScreen>
     }
   }
 
-  void _seekPlayer(Duration target, {bool saveProgressOnSuccess = false}) {
+  void _seekPlayer(Duration target, {bool saveProgressOnSuccess = false, bool resuming = false}) {
+    if (!resuming) _windowsPlayback?.userSeek = true;
     final clampedMs = math.max(0, target.inMilliseconds);
     final clamped = Duration(milliseconds: clampedMs);
     _clearAiLiveSubtitleLine();

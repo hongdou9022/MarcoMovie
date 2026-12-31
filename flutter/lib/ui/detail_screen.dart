@@ -743,6 +743,7 @@ class _DetailScreenState extends State<DetailScreen> {
             _playPrimaryAction(_findBookmark());
           }
         });
+        if (mounted && Platform.isWindows) WidgetsBinding.instance.ensureVisualUpdate();
       });
     }
     _warmRatings(_effectiveLookupTitle, year: _effectiveLookupYear);
@@ -2054,7 +2055,12 @@ class _DetailScreenState extends State<DetailScreen> {
       return;
     }
     try {
-      final (owner, detailed) = await widget.client.runSourceOperation(
+      final fromCache = hasFreshCache && Platform.isWindows &&
+          widget.storage.windowsLibrary?.owns(targetSite.key) == true &&
+          identical(widget.client.peekFreshCachedDetail(targetSite, targetVideo), targetVideo);
+      final (owner, detailed) = fromCache
+          ? await Future.value((targetSite, targetVideo))
+          : await widget.client.runSourceOperation(
         () => widget.client.playableDetail(
           targetSite,
           requestVideo,

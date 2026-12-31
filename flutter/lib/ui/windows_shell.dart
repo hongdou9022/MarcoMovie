@@ -938,7 +938,7 @@ extension _WindowsShell on _AdaptiveShellState {
     final showProgress = entry.duration > 0 && fraction > 0.01;
     final episodeTag = entry.episode.trim().isEmpty
         ? '第 ${entry.index + 1} 集'
-        : entry.episode.trim();
+        : WindowsEpisodes.caption(entry.episode.trim());
     final subtitle = iosHistoryCardSubtitle(entry);
 
     Future<void> openContextMenu(TapDownDetails details) async {
@@ -4811,7 +4811,7 @@ class _WinContinueWatchingCardState extends State<_WinContinueWatchingCard> {
                           bottom: 9,
                           right: 9,
                           child: Text(
-                            e.episode.trim(),
+                            WindowsEpisodes.caption(e.episode.trim()),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
