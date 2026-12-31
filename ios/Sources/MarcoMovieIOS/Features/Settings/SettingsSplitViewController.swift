@@ -177,7 +177,7 @@ private struct SettingsSearchEntry {
         SettingsSearchEntry(title: "隐私空间、自动锁定与 PIN 长度", subtitle: "4/6 位 PBKDF2 PIN、自动锁定时长、面容 ID 与五连击", category: .privacy, keywords: ["隐私", "私密", "pin", "密码", "面容", "指纹", "faceid", "自动锁定", "五连击"], action: .categoryOnly),
 
         // 5. 关于
-        SettingsSearchEntry(title: "软件更新与关于（巨魔 / 轻松签一键更新）", subtitle: "检查新版本、SHA-256 校验下载、导入 TrollStore / 轻松签与一键备份", category: .about, keywords: ["更新", "软件更新", "关于", "版本", "迁移", "trollstore", "巨魔", "轻松签", "esign", "自签", "ipa", "备份", "导出", "about", "update"], action: .categoryOnly),
+        SettingsSearchEntry(title: "软件更新与关于", subtitle: "检查版本、打开发布页与导出备份", category: .about, keywords: ["更新", "软件更新", "关于", "版本", "迁移", "发布页", "TestFlight", "App Store", "备份", "导出", "about", "update"], action: .categoryOnly),
     ]
 }
 

@@ -7128,7 +7128,7 @@ public final class PrivacySpaceSettingsViewController: MarcoBaseSettingsTableCon
     }
 }
 
-// MARK: - 10. 检查更新与关于（原生 iOS「软件更新」设置样式 + 一键巨魔 / 轻松签导入 + 一键导出备份）
+// MARK: - 10. 签名更新与备份
 
 private final class SoftwareUpdateSummaryCell: UITableViewCell {
     static let reuseIdentifier = "SoftwareUpdateSummaryCell"
@@ -7160,11 +7160,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
         light: UIColor(red: 0.000, green: 0.443, blue: 0.890, alpha: 0.11),
         dark: UIColor(red: 0.369, green: 0.659, blue: 1.000, alpha: 0.18)
     )
-    private static let progressTrackColor: UIColor = MarcoColors.dynamic(
-        light: UIColor(red: 0.000, green: 0.000, blue: 0.000, alpha: 0.10),
-        dark: UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 0.16)
-    )
-
     private let appIconContainer = UIView()
     private let appIconImageView = UIImageView()
     private let titleLabel = UILabel()
@@ -7172,7 +7167,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
     private let channelPill = UILabel()
     private let statusIconView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let progressView = UIProgressView(progressViewStyle: .default)
     private let statusLabel = UILabel()
     private let notesContainer = UIView()
     private let notesHeaderLabel = UILabel()
@@ -7271,13 +7265,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
         headerRow.alignment = .center
         headerRow.spacing = 14
 
-        progressView.translatesAutoresizingMaskIntoConstraints = false
-        progressView.trackTintColor = Self.progressTrackColor
-        progressView.progressTintColor = MarcoColors.accentTint
-        progressView.layer.cornerRadius = 2
-        progressView.clipsToBounds = true
-        progressView.isHidden = true
-
         statusLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .regular)
         statusLabel.textColor = Self.metaTextColor
         statusLabel.numberOfLines = 0
@@ -7307,7 +7294,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
         mainStack.axis = .vertical
         mainStack.spacing = 12
         mainStack.addArrangedSubview(headerRow)
-        mainStack.addArrangedSubview(progressView)
         mainStack.addArrangedSubview(statusLabel)
         mainStack.addArrangedSubview(notesContainer)
         contentView.addSubview(mainStack)
@@ -7331,7 +7317,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
             spinner.centerXAnchor.constraint(equalTo: trailingStatusBox.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: trailingStatusBox.centerYAnchor),
 
-            progressView.heightAnchor.constraint(equalToConstant: 4),
 
             notesStack.topAnchor.constraint(equalTo: notesContainer.topAnchor, constant: 12),
             notesStack.leadingAnchor.constraint(equalTo: notesContainer.leadingAnchor, constant: 12),
@@ -7363,7 +7348,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
         isBusy: Bool,
         isUpdateAvailable: Bool,
         isUpToDate: Bool,
-        progress: Float?,
         statusText: String,
         statusTone: StatusTone = .normal,
         releaseNotes: String
@@ -7401,13 +7385,6 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
             }
         }
 
-        if let prog = progress {
-            progressView.isHidden = false
-            progressView.setProgress(min(max(prog, 0.02), 1.0), animated: true)
-        } else {
-            progressView.isHidden = true
-        }
-
         applyStatusTone(statusTone)
         statusLabel.text = statusText
         statusLabel.isHidden = statusText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -7432,276 +7409,119 @@ private final class SoftwareUpdateSummaryCell: UITableViewCell {
             notesContainer.isHidden = true
         }
     }
-
-    func updateLiveDownloadProgress(_ progress: Float, statusText: String, statusTone: StatusTone = .normal) {
-        progressView.isHidden = false
-        progressView.setProgress(min(max(progress, 0.02), 1.0), animated: false)
-        applyStatusTone(statusTone)
-        statusLabel.text = statusText
-        statusLabel.isHidden = false
-    }
 }
 
 public final class AboutAndUpdateSettingsViewController: MarcoBaseSettingsTableController {
-    private enum UpdateActionRow {
-        case summaryCard
-        case installTrollStore
-        case importSigningTool
-        case downloadOnly
-        case openBrowserDownload
-        case cancelOperation
-        case checkForUpdates
-        case openOfficialSite
-    }
-
-    private enum PostDownloadTarget {
-        case none
-        case trollStore
-        case signingToolShareSheet
-    }
-
-    private var activeTask: Task<Void, Never>?
-    private var fetchedRelease: AppUpdateRelease?
-    private var fetchedRelation: UpdateVersionRelation?
-    private var savedIpaUrl: URL?
-    private var isChecking = false
-    private var isDownloading = false
-    private var downloadProgress: Float?
-    private var statusText = "自动匹配国内镜像与 GitHub Releases，支持断点续传与校验后一键导入巨魔或轻松签。"
-    private var statusTone: SoftwareUpdateSummaryCell.StatusTone = .normal
-    private var hasAutoCheckedOnAppear = false
-    private var lastProgressPaintTime: TimeInterval = 0
-    private var downloadBackgroundTaskId: UIBackgroundTaskIdentifier = .invalid
-    private var didDisableIdleTimer = false
+    private enum Row { case summary, check, open, later, skip }
+    private var displayed: CloudTVUpdateResult = .idle
+    private var feedback: String?
 
     public init(store: AppStateStore = .shared) {
         super.init(pageTitle: "软件更新与关于", store: store)
     }
 
-    deinit {
-        activeTask?.cancel()
-    }
-
     public override func viewDidLoad() {
         super.viewDidLoad()
         tableView.register(SoftwareUpdateSummaryCell.self, forCellReuseIdentifier: SoftwareUpdateSummaryCell.reuseIdentifier)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .cloudTVUpdateChanged,
+                                               object: store.updates)
     }
 
-    public override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if !hasAutoCheckedOnAppear && !isChecking && fetchedRelease == nil {
-            hasAutoCheckedOnAppear = true
-            checkUpdatesNow()
+    public override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refresh()
+    }
+
+    @objc private func refresh() {
+        displayed = store.updates.result
+        feedback = nil
+        tableView.reloadData()
+    }
+
+    private var rows: [Row] {
+        if displayed == .checking { return [.summary] }
+        return displayed.release == nil ? [.summary, .check] : [.summary, .open, .later, .skip, .check]
+    }
+
+    private var status: (String, SoftwareUpdateSummaryCell.StatusTone) {
+        if store.isPrivacySpaceUnlocked { return ("请退出隐私空间后检查更新。", .normal) }
+        if let feedback { return (feedback, .normal) }
+        switch displayed {
+        case .idle: return ("点按下方按钮检查可用版本。", .normal)
+        case .checking: return ("正在检查软件更新…", .normal)
+        case .disabled: return ("网站管理员已关闭版本更新。", .normal)
+        case .unsupported: return ("当前网站尚不支持版本检查。", .normal)
+        case .empty: return ("尚未发布适用于此渠道的 iOS 版本。", .normal)
+        case .current: return ("已是最新版本。", .success)
+        case .incompatible: return ("当前系统或设备不兼容可用版本。", .normal)
+        case .unavailable: return ("暂时无法获取更新，请稍后重试。", .error)
+        case .invalid: return ("更新清单未通过验证，请稍后重试。", .error)
+        case .signedOut: return ("请使用已绑定的大会员账号登录网站后检查。", .normal)
+        case .available: return ("已验证发布信息。打开发布页前会再次检查。", .success)
         }
-    }
-
-    public override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if isMovingFromParent || isBeingDismissed {
-            activeTask?.cancel()
-            activeTask = nil
-            endDownloadProtection()
-        }
-    }
-
-    private static let downloadAwakeOwner = "AboutAndUpdateIpaDownload"
-
-    private func beginDownloadProtection() {
-        if !didDisableIdleTimer {
-            MarcoScreenAwakeGuard.shared.setAwake(true, owner: Self.downloadAwakeOwner)
-            didDisableIdleTimer = true
-        }
-        if downloadBackgroundTaskId == .invalid {
-            downloadBackgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "MarcoMovieIpaUpdateDownload") { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.endBackgroundTaskOnly()
-                }
-            }
-        }
-    }
-
-    private func endBackgroundTaskOnly() {
-        if downloadBackgroundTaskId != .invalid {
-            let taskId = downloadBackgroundTaskId
-            downloadBackgroundTaskId = .invalid
-            UIApplication.shared.endBackgroundTask(taskId)
-        }
-    }
-
-    private func endDownloadProtection() {
-        if didDisableIdleTimer {
-            MarcoScreenAwakeGuard.shared.release(owner: Self.downloadAwakeOwner)
-            didDisableIdleTimer = false
-        }
-        endBackgroundTaskOnly()
-    }
-
-    private var currentVersionString: String {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.8.19"
-    }
-
-    private var currentBuildNumber: Int {
-        if let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String, let n = Int(raw) {
-            return n
-        }
-        return 126
-    }
-
-    private var isBusy: Bool {
-        isChecking || isDownloading
-    }
-
-    private var hasDownloadableRelease: Bool {
-        guard let release = fetchedRelease, fetchedRelation != .aheadOfChannel else { return false }
-        return !release.downloadUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var softwareUpdateRows: [UpdateActionRow] {
-        var rows: [UpdateActionRow] = [.summaryCard]
-        if hasDownloadableRelease && !isBusy {
-            rows.append(.installTrollStore)
-            rows.append(.importSigningTool)
-            rows.append(.downloadOnly)
-            rows.append(.openBrowserDownload)
-        }
-        if isBusy {
-            rows.append(.cancelOperation)
-        } else {
-            rows.append(.checkForUpdates)
-        }
-        rows.append(.openOfficialSite)
-        return rows
-    }
-
-    private func formattedRemoteVersion(_ release: AppUpdateRelease) -> String {
-        if release.buildNumber > 0 {
-            return "v\(release.version) (\(release.buildNumber))"
-        }
-        return "v\(release.version)"
-    }
-
-    private func friendlyNetworkErrorDescription(_ error: Error) -> String {
-        let nsErr = error as NSError
-        if nsErr.domain == NSURLErrorDomain {
-            switch nsErr.code {
-            case NSURLErrorTimedOut:
-                return "请求超时（GitHub 下载线路较慢）"
-            case NSURLErrorNetworkConnectionLost:
-                return "网络连接意外中断"
-            case NSURLErrorNotConnectedToInternet:
-                return "当前无网络连接"
-            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-                return "域名解析失败"
-            case NSURLErrorCannotConnectToHost:
-                return "无法连接到下载服务器"
-            default:
-                break
-            }
-        }
-        return error.localizedDescription
     }
 
     public override func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     public override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch section {
-        case 0: return "软件更新"
-        case 1: return "数据备份与覆盖升级迁移"
-        default: return nil
-        }
+        section == 0 ? "软件更新" : "数据备份与覆盖升级迁移"
     }
 
     public override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
-            return "已下载并校验的 IPA 保存在「文件 → 我的 iPhone / iPad → Marco Movie → Updates」，支持断点续传并可随时导入 TrollStore 巨魔商店、轻松签（ESign）或其他自签工具。"
+            return "仅打开已验证的 GitHub 发布页、TestFlight 或 App Store。手动检查可再次查看已跳过的版本。"
         }
         return "免责与合规工具声明（GPL-3.0）：本应用为纯原生 UIKit 本地播放器与媒体库客户端，不内置、不提供、不托管任何影视内容或片源。"
     }
 
     public override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch section {
-        case 0: return softwareUpdateRows.count
-        case 1: return 2
-        default: return 0
-        }
+        section == 0 ? rows.count : 2
     }
 
     public override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 0 {
-            let row = softwareUpdateRows[indexPath.row]
-            switch row {
-            case .summaryCard:
+            let label: String
+            let symbol: String
+            let action: String
+            switch rows[indexPath.row] {
+            case .summary:
                 let cell = tableView.dequeueReusableCell(
-                    withIdentifier: SoftwareUpdateSummaryCell.reuseIdentifier,
-                    for: indexPath
+                    withIdentifier: SoftwareUpdateSummaryCell.reuseIdentifier, for: indexPath
                 ) as! SoftwareUpdateSummaryCell
-                configureSummaryCell(cell)
+                let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+                let release = displayed.release
+                let channel = release?.channel ?? CloudTVUpdateDevice.installed()?.channel
+                let (message, tone) = status
+                cell.configure(
+                    title: release.map { "Marco Movie v\($0.version)（\($0.build)）" } ?? "Marco Movie iOS / iPadOS",
+                    meta: "当前版本 v\(version)（\(build)）", channelBadge: channel == "preview" ? "预览版" : "正式版",
+                    isBusy: displayed == .checking, isUpdateAvailable: release != nil, isUpToDate: displayed == .current,
+                    statusText: message, statusTone: tone, releaseNotes: release?.notes ?? ""
+                )
                 return cell
-
-            case .installTrollStore:
-                let title = savedIpaUrl != nil ? "用巨魔（TrollStore）安装更新" : "下载并用巨魔（TrollStore）更新"
-                let cell = makeActionRowCell(
-                    title: title,
-                    symbolName: "arrow.down.app.fill",
-                    tintColor: MarcoColors.accentTint,
-                    accessory: .none
-                )
-                cell.accessibilityIdentifier = "marco.settings.software_update.trollstore"
-                return cell
-
-            case .importSigningTool:
-                let title = savedIpaUrl != nil ? "导入轻松签 / 用其他应用打开" : "下载并导入轻松签 / 自签工具"
-                let cell = makeActionRowCell(
-                    title: title,
-                    symbolName: "square.and.arrow.up",
-                    tintColor: MarcoColors.accentTint,
-                    accessory: .none
-                )
-                cell.accessibilityIdentifier = "marco.settings.software_update.esign_share"
-                return cell
-
-            case .downloadOnly:
-                let title = savedIpaUrl != nil ? "校验已下载 IPA" : "仅下载 IPA 到本地"
-                return makeActionRowCell(
-                    title: title,
-                    symbolName: "arrow.down.doc",
-                    tintColor: MarcoColors.primaryText,
-                    accessory: .none
-                )
-
-            case .openBrowserDownload:
-                return makeActionRowCell(
-                    title: "浏览器下载安装包",
-                    symbolName: "safari",
-                    tintColor: MarcoColors.primaryText,
-                    accessory: .disclosureIndicator
-                )
-
-            case .cancelOperation:
-                return makeActionRowCell(
-                    title: "取消",
-                    symbolName: "xmark.circle",
-                    tintColor: MarcoColors.destructive,
-                    accessory: .none
-                )
-
-            case .checkForUpdates:
-                let title = fetchedRelease == nil ? "检查版本更新" : "重新检查更新"
-                return makeActionRowCell(
-                    title: title,
-                    symbolName: "arrow.clockwise",
-                    tintColor: MarcoColors.accentTint,
-                    accessory: .none
-                )
-
-            case .openOfficialSite:
-                return makeActionRowCell(
-                    title: "打开官方下载站",
-                    symbolName: "globe",
-                    tintColor: MarcoColors.primaryText,
-                    accessory: .disclosureIndicator
-                )
+            case .check:
+                label = "检查版本更新"
+                symbol = "arrow.clockwise"
+                action = "check"
+            case .open:
+                label = "打开发布页"
+                symbol = "arrow.up.right.square"
+                action = "open"
+            case .later:
+                label = "稍后提醒"
+                symbol = "clock"
+                action = "later"
+            case .skip:
+                label = "跳过此版本"
+                symbol = "forward.end"
+                action = "skip"
             }
+            let cell = makeActionRowCell(title: label, symbolName: symbol, tintColor: MarcoColors.accentTint,
+                                         accessory: action == "open" ? .disclosureIndicator : .none)
+            cell.accessibilityIdentifier = "marco.settings.software_update." + action
+            cell.isUserInteractionEnabled = !store.isPrivacySpaceUnlocked
+            return cell
         }
 
         if indexPath.row == 0 {
@@ -7744,382 +7564,28 @@ public final class AboutAndUpdateSettingsViewController: MarcoBaseSettingsTableC
         return cell
     }
 
-    private func configureSummaryCell(_ cell: SoftwareUpdateSummaryCell) {
-        let curVer = currentVersionString
-        let curBuild = currentBuildNumber
-        let isIos14Pkg = fetchedRelease?.downloadUrl.hasSuffix("-ios14-unsigned.ipa")
-            ?? AppUpdateService.prefersIos14CompatPackage()
-        let channelLabel = isIos14Pkg ? "iOS 14.0+ 兼容通道" : "iOS 15+ 原生通道"
-
-        let title: String
-        let meta: String
-        let isUpdateAvail = (fetchedRelation == .updateAvailable)
-        let isUpToDate = (fetchedRelation == .upToDate || fetchedRelation == .aheadOfChannel)
-
-        if isChecking {
-            title = "正在检查软件更新…"
-            meta = "当前版本 v\(curVer) (\(curBuild))"
-        } else if let release = fetchedRelease {
-            let remoteLabel = formattedRemoteVersion(release)
-            if isUpdateAvail {
-                title = "Marco Movie v\(release.version)"
-                let datePart = release.publishedAt.isEmpty ? "" : " · \(String(release.publishedAt.prefix(10)))"
-                meta = "当前 v\(curVer) (\(curBuild)) → 新版 \(remoteLabel)\(datePart)"
-            } else {
-                title = "Marco Movie 已是最新版本"
-                meta = "当前版本 v\(curVer) (\(curBuild)) · 通道最新 \(remoteLabel)"
-            }
-        } else {
-            title = "Marco Movie iOS / iPadOS"
-            meta = "当前版本 v\(curVer) (\(curBuild))"
-        }
-
-        cell.configure(
-            title: title,
-            meta: meta,
-            channelBadge: channelLabel,
-            isBusy: isBusy,
-            isUpdateAvailable: isUpdateAvail,
-            isUpToDate: isUpToDate,
-            progress: isDownloading ? (downloadProgress ?? 0.05) : nil,
-            statusText: statusText,
-            statusTone: statusTone,
-            releaseNotes: fetchedRelease?.releaseNotes ?? ""
-        )
-    }
-
     public override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let tappedCell = tableView.cellForRow(at: indexPath)
-
         if indexPath.section == 1 {
             if indexPath.row == 0 {
                 MarcoHaptics.selection()
-                exportBackupFileNow(sourceView: tappedCell)
+                exportBackupFileNow(sourceView: tableView.cellForRow(at: indexPath))
             }
             return
         }
-
-        let row = softwareUpdateRows[indexPath.row]
+        guard rows.indices.contains(indexPath.row), displayed == store.updates.result else { refresh(); return }
+        let row = rows[indexPath.row]
         switch row {
-        case .summaryCard:
-            break
-        case .installTrollStore:
-            MarcoHaptics.selection()
-            handleInstallWithTrollStore(sourceView: tappedCell)
-        case .importSigningTool:
-            MarcoHaptics.selection()
-            handleImportIntoSigningTool(sourceView: tappedCell)
-        case .downloadOnly:
-            MarcoHaptics.selection()
-            startVerifiedIpaDownload(postAction: .none, sourceView: tappedCell)
-        case .openBrowserDownload:
-            if let raw = fetchedRelease?.downloadUrl, let url = URL(string: raw) {
-                openExternalUrlOrCopy(url)
-            }
-        case .cancelOperation:
-            MarcoHaptics.light()
-            cancelActiveOperation()
-        case .checkForUpdates:
-            MarcoHaptics.selection()
-            checkUpdatesNow()
-        case .openOfficialSite:
-            if let url = URL(string: AppUpdateService.officialDownloadPageUrl) {
-                openExternalUrlOrCopy(url)
-            }
-        }
-    }
-
-    private func updatesStorageDirectory() throws -> URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = docs.appendingPathComponent("Updates", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private func cancelActiveOperation() {
-        let wasDownloading = isDownloading
-        activeTask?.cancel()
-        activeTask = nil
-        isChecking = false
-        isDownloading = false
-        downloadProgress = nil
-        endDownloadProtection()
-        statusTone = .normal
-        if wasDownloading,
-           let release = fetchedRelease,
-           let dir = try? updatesStorageDirectory()
-        {
-            let partial = AppUpdateService.partialDownloadBytes(for: release, in: dir)
-            if partial > 0 {
-                let mb = Double(partial) / 1_048_576.0
-                statusText = String(format: "已暂停下载（已保留 %.1f MB 进度），再次点击可继续断点续传。", mb)
-            } else {
-                statusText = "已取消当前操作，可重新检查或下载。"
-            }
-        } else {
-            statusText = "已取消当前操作，可重新检查或下载。"
-        }
-        tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
-    }
-
-    private func checkUpdatesNow() {
-        activeTask?.cancel()
-        isChecking = true
-        isDownloading = false
-        downloadProgress = nil
-        savedIpaUrl = nil
-        statusTone = .normal
-        statusText = "正在连接国内镜像与 GitHub Releases 检查更新…"
-        tableView.reloadSections(IndexSet(integer: 0), with: .none)
-
-        let ver = currentVersionString
-        let build = currentBuildNumber
-        let service = store.appUpdateService
-
-        activeTask = Task { [weak self] in
-            guard let self = self else { return }
-            do {
-                let outcome = try await service.checkForUpdate(
-                    currentVersion: ver,
-                    currentBuild: build
-                )
-                guard !Task.isCancelled else { return }
-                self.fetchedRelease = outcome.release
-                self.fetchedRelation = outcome.relation
-                self.isChecking = false
-                self.statusTone = .normal
-                let hasUrl = !outcome.release.downloadUrl
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .isEmpty
-                switch outcome.relation {
-                case .updateAvailable:
-                    let versionLabel = self.formattedRemoteVersion(outcome.release)
-                    if hasUrl {
-                        self.statusText = "发现新版本 \(versionLabel)，可直接下载并导入巨魔或轻松签。"
-                    } else {
-                        self.statusText = "发现新版本 \(versionLabel)，请前往官方下载站手动下载并覆盖安装（本地配置与收藏完整保留）。"
-                    }
-                case .upToDate:
-                    if hasUrl {
-                        self.statusText = "您的 Marco Movie 已是最新版本，也可随时重新下载安装包备份或覆盖安装。"
-                    } else {
-                        self.statusText = "您的 Marco Movie 已是最新版本。"
-                    }
-                case .aheadOfChannel:
-                    self.statusText = "您的 Marco Movie 已是最新版本（高于当前在线通道版本）。"
-                }
-                self.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.isChecking = false
-                self.statusTone = .error
-                self.statusText = "暂时无法取得更新信息：\(self.friendlyNetworkErrorDescription(error))。请重试或前往官方下载站。"
-                self.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
-            }
-        }
-    }
-
-    private func handleInstallWithTrollStore(sourceView: UIView?) {
-        if let fileUrl = savedIpaUrl, FileManager.default.fileExists(atPath: fileUrl.path) {
-            launchTrollStoreOrFallbackShare(fileUrl: fileUrl, sourceView: sourceView)
-            return
-        }
-        startVerifiedIpaDownload(postAction: .trollStore, sourceView: sourceView)
-    }
-
-    private func handleImportIntoSigningTool(sourceView: UIView?) {
-        if let fileUrl = savedIpaUrl, FileManager.default.fileExists(atPath: fileUrl.path) {
-            shareLocalIpaFile(fileUrl, forTrollStore: false, sourceView: sourceView)
-            return
-        }
-        startVerifiedIpaDownload(postAction: .signingToolShareSheet, sourceView: sourceView)
-    }
-
-    private func startVerifiedIpaDownload(postAction: PostDownloadTarget, sourceView: UIView?) {
-        guard let release = fetchedRelease, !isDownloading else { return }
-        activeTask?.cancel()
-        isDownloading = true
-        isChecking = false
-        downloadProgress = 0.02
-        lastProgressPaintTime = 0
-        statusTone = .normal
-        if let dir = try? updatesStorageDirectory() {
-            let resumedBytes = AppUpdateService.partialDownloadBytes(for: release, in: dir)
-            if resumedBytes > 0 {
-                statusText = String(format: "正在从 %.1f MB 继续断点续传安装包…", Double(resumedBytes) / 1_048_576.0)
-            } else {
-                statusText = "正在连接已发布的 IPA 安装包…"
-            }
-        } else {
-            statusText = "正在连接已发布的 IPA 安装包…"
-        }
-        beginDownloadProtection()
-        tableView.reloadSections(IndexSet(integer: 0), with: .none)
-
-        let service = store.appUpdateService
-        activeTask = Task { [weak self] in
-            guard let self = self else { return }
-            defer { self.endDownloadProtection() }
-            do {
-                let targetDir = try self.updatesStorageDirectory()
-                let verifiedUrl = try await service.downloadVerifiedIpa(
-                    release: release,
-                    destinationDirectory: targetDir,
-                    onProgress: { [weak self] prog in
-                        Task { @MainActor [weak self] in
-                            self?.handleDownloadProgress(prog)
-                        }
-                    }
-                )
-                guard !Task.isCancelled else { return }
-                self.isDownloading = false
-                self.downloadProgress = nil
-                self.savedIpaUrl = verifiedUrl
-                self.statusTone = .success
-                self.statusText = "IPA 已下载并通过 SHA-256 完整性校验，可一键导入巨魔（TrollStore）或轻松签等签名工具。"
-                self.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
-
-                switch postAction {
-                case .trollStore:
-                    self.launchTrollStoreOrFallbackShare(fileUrl: verifiedUrl, sourceView: sourceView)
-                case .signingToolShareSheet:
-                    self.shareLocalIpaFile(verifiedUrl, forTrollStore: false, sourceView: sourceView)
-                case .none:
-                    break
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.isDownloading = false
-                self.downloadProgress = nil
-                self.statusTone = .error
-                let reason = self.friendlyNetworkErrorDescription(error)
-                let savedBytes = (try? self.updatesStorageDirectory()).map {
-                    AppUpdateService.partialDownloadBytes(for: release, in: $0)
-                } ?? 0
-                if savedBytes > 0 {
-                    let savedMbText = String(format: "%.1f", Double(savedBytes) / 1_048_576.0)
-                    self.statusText = "下载未完成（已保留 \(savedMbText) MB 进度）：\(reason)。点击上方按钮可继续断点续传，或使用浏览器下载。"
-                } else {
-                    self.statusText = "下载未完成：\(reason)。请重试或使用浏览器下载。"
-                }
-                self.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
-            }
-        }
-    }
-
-    private func handleDownloadProgress(_ prog: UpdateDownloadProgress) {
-        guard isDownloading else { return }
-        let now = Date().timeIntervalSinceReferenceDate
-        let isFinal = prog.isVerifyingSha256
-            || prog.retryAttempt > 0
-            || (prog.totalBytesExpected > 0 && prog.bytesWritten >= prog.totalBytesExpected)
-        if !isFinal && (now - lastProgressPaintTime) < 0.12 {
-            return
-        }
-        lastProgressPaintTime = now
-
-        let fraction = Float(prog.fractionCompleted ?? 0.05)
-        downloadProgress = prog.isVerifyingSha256 ? 1.0 : fraction
-        statusTone = .normal
-        if prog.isVerifyingSha256 {
-            statusText = "下载完成，正在校验安装包 SHA-256 完整性…"
-        } else if prog.retryAttempt > 0 {
-            let recMb = Double(prog.bytesWritten) / 1_048_576.0
-            let totalRetries = max(1, prog.maxRetries)
-            if prog.totalBytesExpected > 0 {
-                let totMb = Double(prog.totalBytesExpected) / 1_048_576.0
-                statusText = String(
-                    format: "网络波动，正在自动断点续传（第 %d/%d 次 · %.1f / %.1f MB）…",
-                    prog.retryAttempt,
-                    totalRetries,
-                    recMb,
-                    totMb
-                )
-            } else if prog.bytesWritten > 0 {
-                statusText = String(
-                    format: "网络波动，正在自动断点续传（第 %d/%d 次 · 已下 %.1f MB）…",
-                    prog.retryAttempt,
-                    totalRetries,
-                    recMb
-                )
-            } else {
-                statusText = "连接超时，正在自动重连（第 \(prog.retryAttempt)/\(totalRetries) 次）…"
-            }
-        } else if prog.totalBytesExpected > 0 {
-            let recMb = Double(prog.bytesWritten) / 1_048_576.0
-            let totMb = Double(prog.totalBytesExpected) / 1_048_576.0
-            statusText = String(format: "正在下载安装包 %.1f / %.1f MB…", recMb, totMb)
-        } else {
-            let recMb = Double(prog.bytesWritten) / 1_048_576.0
-            statusText = String(format: "正在下载安装包 %.1f MB…", recMb)
-        }
-
-        if let summaryCell = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? SoftwareUpdateSummaryCell {
-            summaryCell.updateLiveDownloadProgress(downloadProgress ?? 0.05, statusText: statusText, statusTone: statusTone)
-        }
-    }
-
-    private func launchTrollStoreOrFallbackShare(fileUrl: URL, sourceView: UIView?) {
-        let localTrollUrl = try? AppUpdateService.trollStoreInstallUrl(for: fileUrl)
-        let remoteTrollUrl: URL? = {
-            guard let raw = fetchedRelease?.downloadUrl, let remote = URL(string: raw) else { return nil }
-            return try? AppUpdateService.trollStoreInstallUrl(for: remote)
-        }()
-
-        if let trollUrl = localTrollUrl, UIApplication.shared.canOpenURL(trollUrl) {
-            UIApplication.shared.open(trollUrl, options: [:]) { [weak self] opened in
-                guard let self = self else { return }
-                if opened {
-                    self.statusText = "已请求巨魔（TrollStore）打开本地已校验 IPA，请在巨魔中确认安装。"
-                    self.tableView.reloadRows(at: [IndexPath(row: 0, section: 0)], with: .none)
-                } else if let fallbackRemote = remoteTrollUrl, UIApplication.shared.canOpenURL(fallbackRemote) {
-                    UIApplication.shared.open(fallbackRemote, options: [:]) { [weak self] openedRemote in
-                        if !openedRemote {
-                            self?.shareLocalIpaFile(fileUrl, forTrollStore: true, sourceView: sourceView)
-                        }
-                    }
-                } else {
-                    self.shareLocalIpaFile(fileUrl, forTrollStore: true, sourceView: sourceView)
-                }
-            }
-            return
-        }
-
-        if let fallbackRemote = remoteTrollUrl, UIApplication.shared.canOpenURL(fallbackRemote) {
-            UIApplication.shared.open(fallbackRemote, options: [:]) { [weak self] opened in
-                if !opened {
-                    self?.shareLocalIpaFile(fileUrl, forTrollStore: true, sourceView: sourceView)
-                }
-            }
-            return
-        }
-
-        shareLocalIpaFile(fileUrl, forTrollStore: true, sourceView: sourceView)
-    }
-
-    private func shareLocalIpaFile(_ fileUrl: URL, forTrollStore: Bool, sourceView: UIView?) {
-        statusText = forTrollStore
-            ? "请在系统菜单中选择 TrollStore（巨魔），使用本地已校验 IPA 完成更新。"
-            : "请在系统菜单中选择轻松签（ESign）或其他签名工具，导入本地 IPA 后签名安装。"
-        tableView.reloadRows(at: [IndexPath(row: 0, section: 0)], with: .none)
-
-        let activityVC = UIActivityViewController(activityItems: [fileUrl], applicationActivities: nil)
-        anchorPopover(activityVC.popoverPresentationController, to: sourceView)
-        present(activityVC, animated: true)
-    }
-
-    private func openExternalUrlOrCopy(_ url: URL) {
-        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
-            guard let self = self, !opened else { return }
-            UIPasteboard.general.string = url.absoluteString
-            self.statusText = "已复制下载地址到剪贴板，请粘贴到 Safari 浏览器打开。"
-            self.tableView.reloadRows(at: [IndexPath(row: 0, section: 0)], with: .none)
+        case .summary: return
+        case .check: store.updates.check(manual: true)
+        case .open:
+            if let release = displayed.release { store.updates.check(manual: true, opening: release) }
+        case .later, .skip:
+            guard let release = displayed.release else { return }
+            let skip = row == .skip
+            store.updates.dismiss(release, skip: skip)
+            feedback = skip ? "已跳过此版本。" : "六小时内不再提醒。"
+            tableView.reloadData()
         }
     }
 }

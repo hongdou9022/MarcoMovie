@@ -180,6 +180,10 @@ public final class CloudTVScope: @unchecked Sendable {
         invalidateDrivesLocked()
     }
 
+    public var updateIdentity: CloudTVUpdateIdentity {
+        lock.lock(); defer { lock.unlock() }
+        return CloudTVUpdateIdentity(owner: member, generation: generation)
+    }
     func publish(_ entities: [CloudTVEntity], owner: String) {
         var next = [String:String]()
         var aliases = [String:Set<String>]()

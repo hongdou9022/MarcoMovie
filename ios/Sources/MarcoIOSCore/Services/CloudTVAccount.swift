@@ -58,7 +58,16 @@ public actor CloudTVAccount {
     private var refreshing:Task<Session,Error>?
     public init(){if let d=CloudTVVault.read("session"){current=try? JSONDecoder().decode(Session.self,from:d)}
         if let d=CloudTVVault.read("installation"),let v=String(data:d,encoding:.utf8){installation=v}else{try? CloudTVVault.save(Data(installation.utf8),"installation")}}
+    private static let joinedStation = "cloudtv.updates.joined"
+    public static var usesStationUpdates: Bool {
+        CloudTVScope.shared.owner != nil || CloudTVScope.shared.loginExpired
+            || UserDefaults.standard.bool(forKey: joinedStation)
+    }
     public func restoreScope() {
+        let defaults = UserDefaults.standard
+        if current != nil || defaults.dictionaryRepresentation().keys.contains(where: { $0.hasPrefix("cloudtv.revision.") }) {
+            defaults.set(true, forKey: Self.joinedStation)
+        }
         if CloudTVScope.shared.owner != owner { CloudTVScope.shared.activate(owner) }
     }
     public var deviceId: String? { current?.deviceId }
@@ -96,6 +105,7 @@ public actor CloudTVAccount {
         let session = Session(base:b, id:id, username:username, kind:k, access:ac, refresh:rf, deviceId:device)
         try CloudTVVault.save(try JSONEncoder().encode(session), "session")
         current = session
+        UserDefaults.standard.set(true, forKey: Self.joinedStation)
         CloudTVScope.shared.activate(owner)
         DispatchQueue.main.async { NotificationCenter.default.post(name: .cloudTVSessionChanged, object: nil) }
     }
@@ -115,6 +125,35 @@ public actor CloudTVAccount {
                  payload: Data? = nil, matching: String? = nil, etag: String? = nil, schema: Int? = nil) async throws -> CloudTVRequest.Reply {
         guard owner == expected else { throw CloudTVError.accountChanged }
         return try await authorized("/api/v2/me/" + path, method: method, payload: payload, etag: etag, matching: matching, schema:schema)
+    }
+
+    public func checkUpdate(device: CloudTVUpdateDevice, identity: CloudTVUpdateIdentity,
+                            manual: Bool) async -> CloudTVUpdateResult {
+        let scope = CloudTVScope.shared
+        guard identity == scope.updateIdentity, identity.owner == owner, !Task.isCancelled else { return .signedOut }
+        do {
+            let reply: CloudTVRequest.Reply
+            let joined = Self.usesStationUpdates || UserDefaults.standard.dictionaryRepresentation().keys.contains {
+                $0.hasPrefix("cloudtv.revision.")
+            }
+            let route = CloudTVUpdateRoute.select(signedIn: current != nil, kind: current?.kind,
+                                                   deviceID: deviceId, previouslyJoined: joined, manual: manual)
+            switch route {
+            case .station:
+                guard let expected = identity.owner else { return .signedOut }
+                reply = try await request(owner: expected, path: device.path)
+            case .publicIndex:
+                // This is never a fallback for a station error, 404, logout or disabled policy.
+                guard let url = URL(string: CloudTVUpdatePolicy.indexURL) else { return .invalid }
+                reply = try await CloudTVRequest.send(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+            case .denied: return .signedOut
+            }
+            guard identity == scope.updateIdentity, identity.owner == owner, !Task.isCancelled else { return .signedOut }
+            return CloudTVUpdatePolicy.response(status: reply.status, bytes: reply.bytes,
+                                                device: device, standalone: route == .publicIndex)
+        } catch {
+            return owner == identity.owner ? .unavailable : .signedOut
+        }
     }
 
     public func registeredDevices() async throws -> [CloudTVDevice] {
