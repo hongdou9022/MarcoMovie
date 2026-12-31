@@ -206,6 +206,7 @@ final class CloudTvTvReceiver {
                                     if (!valid(a, g)
                                             || gen != s.generation()
                                             || order != catalogOrder.get()) return;
+                                    a.updatesReconnected();
                                     boolean same =
                                             (cfg == null && a.config == null)
                                                     || (cfg != null

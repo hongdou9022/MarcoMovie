@@ -13,7 +13,7 @@ import java.util.zip.ZipFile;
 /** Public update metadata policy, also tested without Android. */
 final class UpdatePolicy {
     static final long MAX_APK = 128L * 1024 * 1024;
-    private static final String REPO = "hongdou9022/MarcoMovie";
+    static final String REPO = "hongdou9022/MarcoMovie";
     private static final String FEED =
             "https://raw.githubusercontent.com/" + REPO + "/cloudtv/updates/";
     private static final String RELEASE = "https://github.com/" + REPO + "/releases/download/";
@@ -41,6 +41,10 @@ final class UpdatePolicy {
     }
 
     static String artifact(String version, boolean mobile, String abi) {
+        return artifact(REPO, version, mobile, abi);
+    }
+
+    static String artifact(String repository, String version, boolean mobile, String abi) {
         if (!"arm64-v8a".equals(abi) && !"armeabi-v7a".equals(abi))
             throw new IllegalArgumentException("Unknown ABI");
         if (version == null
@@ -48,7 +52,9 @@ final class UpdatePolicy {
                 || !version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.]+)?")
                 || version.contains("..")) throw new IllegalArgumentException("version");
         String platform = platform(mobile);
-        return RELEASE
+        return "https://github.com/"
+                + repository
+                + "/releases/download/"
                 + "cloudtv-"
                 + platform
                 + "-v"
@@ -108,6 +114,20 @@ final class UpdatePolicy {
             boolean preview,
             String channel,
             boolean mobile) {
+        validate(code, version, minSdk, size, sha, url, preview, channel, mobile, REPO);
+    }
+
+    static void validate(
+            int code,
+            String version,
+            int minSdk,
+            long size,
+            String sha,
+            String url,
+            boolean preview,
+            String channel,
+            boolean mobile,
+            String repository) {
         // The updater reserves MAX_VALUE for an unreadable installed version.
         if (code <= 0
                 || code == Integer.MAX_VALUE
@@ -120,7 +140,8 @@ final class UpdatePolicy {
                 || size > MAX_APK
                 || sha == null
                 || !sha.matches("[a-f0-9]{64}")
-                || !editionUrl(url, version, mobile)
+                || !(artifact(repository, version, mobile, "arm64-v8a").equals(url)
+                        || artifact(repository, version, mobile, "armeabi-v7a").equals(url))
                 || (!"stable".equals(channel) && !"preview".equals(channel))
                 || ("stable".equals(channel) && preview))
             throw new IllegalArgumentException("Invalid update metadata");

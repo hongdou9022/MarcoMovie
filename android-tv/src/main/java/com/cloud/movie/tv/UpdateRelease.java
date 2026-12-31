@@ -12,6 +12,7 @@ class UpdateRelease {
     final String version, url, sha, notes, abi;
     final boolean preview;
     final String[] downloads;
+    final long expiresAt;
 
     // JSONObject.getInt/getLong may silently coerce strings or truncate large values.
     private static int integer(JSONObject data, String key) throws Exception {
@@ -24,6 +25,19 @@ class UpdateRelease {
     }
 
     UpdateRelease(JSONObject data, String channel, boolean mobile, String abi) throws Exception {
+        this(data, channel, mobile, abi, UpdatePolicy.REPO, new String[0], 0);
+    }
+
+    UpdateRelease(
+            JSONObject data,
+            String channel,
+            boolean mobile,
+            String abi,
+            String repository,
+            String[] proxies,
+            long expiresAt)
+            throws Exception {
+        this.expiresAt = expiresAt;
         if (integer(data, "schema") != 2
                 || !UpdatePolicy.platform(mobile).equals(data.getString("platform"))
                 || !channel.equals(data.getString("channel")))
@@ -39,9 +53,12 @@ class UpdateRelease {
         sha = artifact.getString("sha256");
         size = integer(artifact, "size");
         url = artifact.getString("url");
-        if (!UpdatePolicy.artifact(version, mobile, abi).equals(url))
+        if (!UpdatePolicy.artifact(repository, version, mobile, abi).equals(url))
             throw new IOException("安装包不匹配当前设备架构");
-        UpdatePolicy.validate(code, version, minSdk, size, sha, url, preview, channel, mobile);
-        downloads = new String[] {url};
+        UpdatePolicy.validate(
+                code, version, minSdk, size, sha, url, preview, channel, mobile, repository);
+        downloads = new String[proxies.length + 1];
+        for (int i = 0; i < proxies.length; i++) downloads[i] = proxies[i] + url;
+        downloads[proxies.length] = url;
     }
 }

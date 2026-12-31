@@ -18,9 +18,50 @@ final class UpdateManager {
         Release(JSONObject o, String channel, boolean mobile) throws Exception {
             super(o, channel, mobile, android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a");
         }
+
+        Release(
+                JSONObject data,
+                String channel,
+                String abi,
+                String repository,
+                String[] proxies,
+                long expiresAt)
+                throws Exception {
+            super(data, channel, false, abi, repository, proxies, expiresAt);
+        }
     }
 
     private static UpdateManager instance;
+    private static volatile boolean awaitingStation;
+
+    static void expectStation() {
+        awaitingStation = true;
+    }
+
+    interface Website extends Connector {
+        String scope();
+
+        boolean current();
+
+        // null is reserved for an authenticated HTTP 404.
+        Answer query(String channel, int installed, int sdk, String abi) throws Exception;
+    }
+
+    static final class Answer {
+        final Release release;
+        final String status;
+
+        Answer(Release release, String status) {
+            this.release = release;
+            this.status = status;
+        }
+    }
+
+    private volatile Website site;
+    private volatile boolean automaticOffer;
+    private volatile long attemptedAt;
+    private volatile Release verifiedReady;
+    private volatile boolean retryOnConnection;
 
     static synchronized UpdateManager get(Context c) {
         if (instance == null) instance = new UpdateManager(c.getApplicationContext());
@@ -57,12 +98,87 @@ final class UpdateManager {
     private Runnable listener;
     private long noticedCode;
 
+    synchronized void bind(Website next) {
+        if (!next.current()) return;
+        awaitingStation = false;
+        Website previous = site;
+        if (previous != null && previous.current()) return;
+        site = next;
+        if (previous == null && next.scope().isEmpty() && prefs.getInt("bound", 0) == 0) return;
+        if (!next.scope().isEmpty()) prefs.edit().putInt("bound", 1).apply();
+        available = null;
+        verifiedReady = null;
+        retryOnConnection = false;
+        automaticOffer = false;
+        noticedCode = attemptedAt = 0;
+        if (busy) cancel();
+        message = next.scope().isEmpty() ? "请登录网站后检查更新" : "已连接网站";
+        changed();
+        worker.execute(
+                () -> {
+                    if (site != next || !next.current()) return;
+                    // A legacy offer must not survive joining a station or changing accounts.
+                    prefs.edit()
+                            .remove("metadata")
+                            .remove("partial_sha")
+                            .remove("pending_code")
+                            .apply();
+                    new File(folder(), "release.part").delete();
+                    if (previous != null
+                            || next.scope().isEmpty()
+                            || !next.scope().equals(prefs.getString("download_owner", "")))
+                        clearDownload();
+                    if (!next.scope().isEmpty()) automatic();
+                });
+    }
+
+    private boolean valid(Website owner) {
+        return site == owner && (owner == null ? !awaitingStation : owner.current());
+    }
+
+    private static boolean signedIn(Website owner) {
+        return owner != null && !owner.scope().isEmpty();
+    }
+
+    synchronized Release offer() {
+        Release r = available;
+        return r != null
+                        && valid(site)
+                        && (r.expiresAt == 0 || r.expiresAt > System.currentTimeMillis())
+                ? r
+                : null;
+    }
+
+    private String skipKey() {
+        Website owner = site;
+        return "skip." + (owner == null ? "" : owner.scope()) + "." + channel();
+    }
+
+    synchronized void skip(Release expected) {
+        if (expected != null && expected == offer())
+            prefs.edit().putInt(skipKey(), expected.code).apply();
+    }
+
     boolean cancelled() {
         return cancel;
     }
 
-    void resetCancellation() {
+    synchronized Website beginAction(Release expected, String status) {
+        if (site == null || busy || expected == null || expected != offer()) return null;
+        busy = true;
         cancel = false;
+        message = status;
+        return site;
+    }
+
+    // Install/export finishes on the UI queue. A new account may already have tried to
+    // start its first check while this callback was still pending.
+    synchronized boolean finishAction(Website owner) {
+        busy = false;
+        if (valid(owner)) return true;
+        if (signedIn(site) && attemptedAt == 0) automatic();
+        changed();
+        return false;
     }
 
     interface Connector {
@@ -231,7 +347,9 @@ final class UpdateManager {
     }
 
     boolean ready() {
-        Release r = available;
+        Release r = offer();
+        // Signed files are inspected by the update worker, never by a UI progress tick.
+        if (r != null && r.expiresAt != 0) return r == verifiedReady;
         return r != null
                 && r.code > installedCode(context)
                 && apk().isFile()
@@ -240,9 +358,17 @@ final class UpdateManager {
     }
 
     boolean consumeNotice() {
-        Release r = available;
+        return consumeNotice(true);
+    }
+
+    synchronized boolean consumeNotice(boolean canPrompt) {
+        if (!canPrompt) return false;
+        Release r = offer();
         if (r == null
-                || r.code <= installedCode(context)
+                || !automaticOffer
+                || busy
+                || prefs.getInt(skipKey(), 0) == r.code
+                || (r.expiresAt == 0 && r.code <= installedCode(context))
                 || noticedCode == r.code
                 || "off".equals(mode())) return false;
         noticedCode = r.code;
@@ -270,6 +396,8 @@ final class UpdateManager {
         new File(folder(), "release.part").delete();
         prefs.edit().remove("partial_sha").apply();
         noticedCode = 0;
+        attemptedAt = 0;
+        verifiedReady = null;
         message = "渠道已切换，请检查更新";
         changed();
         return true;
@@ -279,10 +407,14 @@ final class UpdateManager {
         automatic(null);
     }
 
+    synchronized void reconnected() {
+        if (!busy && signedIn(site) && retryOnConnection && !"off".equals(mode())) check(false);
+    }
+
     boolean automatic(Runnable onFinished) {
-        if (!"off".equals(mode())
-                && System.currentTimeMillis() - prefs.getLong("last_attempt", 0)
-                        >= 6 * 60 * 60 * 1000L) {
+        Website owner = site;
+        long last = signedIn(owner) ? attemptedAt : prefs.getLong("last_attempt", 0);
+        if (!"off".equals(mode()) && System.currentTimeMillis() - last >= 6 * 60 * 60 * 1000L) {
             return check(false, onFinished);
         }
         return false;
@@ -294,22 +426,44 @@ final class UpdateManager {
 
     synchronized boolean check(boolean manual, final Runnable onFinished) {
         if (busy) return false;
+        final Website owner = site;
+        if (!valid(owner) || (!signedIn(owner) && prefs.getInt("bound", 0) != 0)) {
+            message = "请连接网站后检查更新";
+            changed();
+            return false;
+        }
         busy = true;
         cancel = false;
+        automaticOffer = false;
+        retryOnConnection = false;
+        if (signedIn(owner)) available = null;
         message = "正在检查更新…";
         percent = -1;
         changed();
         final String channel = channel();
-        prefs.edit().putLong("last_attempt", System.currentTimeMillis()).apply();
+        attemptedAt = System.currentTimeMillis();
+        if (!signedIn(owner)) prefs.edit().putLong("last_attempt", attemptedAt).apply();
         worker.execute(
                 () -> {
                     try {
-                        JSONObject data = readRelease(channel);
-                        Release r = new Release(data, channel, mobileEdition());
-                        if (cancel) throw new InterruptedIOException();
                         int installed = installedCode(context);
                         if (installed == Integer.MAX_VALUE)
                             throw new IOException("installed version");
+                        if (!valid(owner)) return;
+                        boolean mobile = mobileEdition();
+                        Answer answer = signedIn(owner) ? query(owner, installed, channel) : null;
+                        if (cancel || !valid(owner)) throw new InterruptedIOException();
+                        JSONObject data = answer == null ? readRelease(channel) : null;
+                        Release r =
+                                answer == null
+                                        ? new Release(data, channel, mobile)
+                                        : answer.release;
+                        if (cancel || !valid(owner)) throw new InterruptedIOException();
+                        if (r == null) {
+                            clearOffer();
+                            message = answer.status;
+                            return;
+                        }
                         if (!UpdatePolicy.newer(r.code, installed)) {
                             clearOffer();
                             message = "当前渠道暂无更高版本（本机 " + installedVersion(context) + "）";
@@ -320,20 +474,45 @@ final class UpdateManager {
                                             ? "新版不支持当前设备架构，已停止下载"
                                             : "发现新版，但其系统版本要求不适合本机，已停止下载";
                         } else {
-                            available = r;
-                            message = "发现新版 " + r.version;
-                            prefs.edit().putString("metadata", data.toString()).apply();
-                            if ("download".equals(mode()) && !ready()) downloadFile(r);
+                            if (r.expiresAt != 0
+                                    && owner.scope().equals(prefs.getString("download_owner", ""))
+                                    && r.sha.equals(prefs.getString("download_sha", ""))) {
+                                try {
+                                    verifyApk(context, apk(), r);
+                                    verifiedReady = r;
+                                } catch (PackageStateUnavailable retry) {
+                                    throw retry;
+                                } catch (Exception damaged) {
+                                    clearDownload();
+                                }
+                            }
+                            synchronized (this) {
+                                if (!valid(owner) || cancel) return;
+                                available = r;
+                                automaticOffer = !manual || owner == null;
+                                message = "发现新版 " + r.version;
+                            }
+                            if (!signedIn(owner))
+                                prefs.edit().putString("metadata", data.toString()).apply();
+                            if ("download".equals(mode())
+                                    && !ready()
+                                    && (manual || prefs.getInt(skipKey(), 0) != r.code))
+                                downloadFile(r);
                         }
                     } catch (InterruptedIOException e) {
-                        message = cancel ? "已取消，当前版本不受影响" : "网络连接超时；若已有下载进度，再次下载可继续";
+                        retryOnConnection = !cancel && signedIn(owner) && available == null;
+                        message = cancel ? "已取消，当前版本不受影响" : "网络连接超时，请稍后重试";
                     } catch (Exception e) {
                         message =
                                 e instanceof PackageStateUnavailable
                                         ? e.getMessage()
                                         : "检查或下载失败，请检查网络后重试；现有版本仍可使用";
-                        AppLog.w("UpdateManager", "Check failed", e);
+                        if (signedIn(owner) && valid(owner) && available == null) {
+                            retryOnConnection = true;
+                            message = "网站更新检查或清单验证失败，请稍后重试";
+                        }
                     } finally {
+                        if (!valid(owner)) message = "网站账号已切换";
                         busy = false;
                         percent = -1;
                         changed();
@@ -349,23 +528,26 @@ final class UpdateManager {
     }
 
     synchronized void download() {
-        if (busy || available == null) return;
-        Release r = available;
-        if (r.minSdk > Build.VERSION.SDK_INT || r.code <= installedCode(context)) return;
+        Release r = offer();
+        if (busy || r == null) return;
+        if (r.minSdk > Build.VERSION.SDK_INT
+                || (r.expiresAt == 0 && r.code <= installedCode(context))) return;
         busy = true;
         cancel = false;
         worker.execute(
                 () -> {
                     try {
-                        downloadFile(r);
+                        downloadFile(confirm(r, true));
                     } catch (InterruptedIOException e) {
-                        message = cancel ? "下载已取消" : "下载超时，已保留进度，可再次下载继续";
+                        message =
+                                cancel
+                                        ? "下载已取消"
+                                        : r.expiresAt == 0 ? "下载超时，已保留进度，可再次下载继续" : "下载超时，请重试";
                     } catch (Exception e) {
                         message =
                                 e instanceof PackageStateUnavailable
                                         ? e.getMessage()
-                                        : "下载或校验失败，未安装。请重试或从官方发布页下载";
-                        AppLog.w("UpdateManager", "Download failed", e);
+                                        : "下载或校验失败，未安装。请重新检查更新";
                     } finally {
                         busy = false;
                         percent = -1;
@@ -376,9 +558,15 @@ final class UpdateManager {
 
     private void clearOffer() {
         available = null;
-        prefs.edit().remove("metadata").remove("download_sha").remove("partial_sha").apply();
-        apk().delete();
+        prefs.edit().remove("metadata").remove("partial_sha").apply();
+        clearDownload();
         new File(folder(), "release.part").delete();
+    }
+
+    private void clearDownload() {
+        verifiedReady = null;
+        prefs.edit().remove("download_sha").remove("download_owner").apply();
+        apk().delete();
     }
 
     void cancel() {
@@ -393,7 +581,103 @@ final class UpdateManager {
         new Thread(active::disconnect, "MarcoMovie-cancel-update").start();
     }
 
+    private Answer query(Website owner, int installed, String requested) throws Exception {
+        if (installed == Integer.MAX_VALUE || !valid(owner)) throw new IOException("account");
+        String abi = android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a";
+        Answer answer = owner.query(requested, installed, Build.VERSION.SDK_INT, abi);
+        if (!valid(owner)) throw new IOException("account");
+        return answer;
+    }
+
+    // Recheck station policy before a later user action. A previous 404 is not permission
+    // to keep using GitHub after the station has enabled or disabled its own policy.
+    private Release confirm(Release r, boolean refreshRoutes) throws Exception {
+        Website owner = site;
+        if (r != offer() || cancel) throw new InterruptedIOException();
+        if (!signedIn(owner)) return r;
+        try {
+            Answer answer = query(owner, installedCode(context), channel());
+            synchronized (this) {
+                if (r != offer() || cancel || !valid(owner)) throw new InterruptedIOException();
+                if (answer == null && r.expiresAt == 0) return r;
+                Release fresh = answer == null ? null : answer.release;
+                if (fresh == null
+                        || r.expiresAt == 0
+                        || fresh.code != r.code
+                        || fresh.size != r.size
+                        || !fresh.sha.equals(r.sha)
+                        || fresh.preview != r.preview
+                        || fresh.minSdk != r.minSdk
+                        || !fresh.url.equals(r.url)) throw new IOException("website offer changed");
+                if (refreshRoutes) available = fresh;
+                return refreshRoutes ? fresh : r;
+            }
+        } catch (Exception unavailable) {
+            synchronized (this) {
+                if (r == available && !cancel) available = null;
+            }
+            throw unavailable;
+        }
+    }
+
+    private HttpURLConnection openPublic(String address, long offset) throws Exception {
+        Website owner = site;
+        if (cancel || !valid(owner)) throw new InterruptedIOException();
+        return (owner == null ? connector : owner).open(address, offset);
+    }
+
+    private void downloadSigned(Release r) throws Exception {
+        File dir = folder();
+        for (int route = 0; route < r.downloads.length; route++) {
+            if (cancel || offer() != r) throw new InterruptedIOException();
+            if (dir.getUsableSpace() < r.size + 16 * 1024 * 1024L) throw new IOException("space");
+            File part = File.createTempFile("tv-route-", ".part", dir);
+            try {
+                percent = 0;
+                message =
+                        route == r.downloads.length - 1
+                                ? "正在从 GitHub 直连下载"
+                                : "正在从下载线路 " + (route + 1) + " 下载";
+                changed();
+                try {
+                    transfer(r, part, r.downloads[route]);
+                    if (offer() != r || cancel) throw new InterruptedIOException();
+                    verifyApk(context, part, r);
+                } catch (PackageStateUnavailable retry) {
+                    throw retry;
+                } catch (Exception rejected) {
+                    if (offer() != r || cancel) throw new InterruptedIOException();
+                    if (route + 1 == r.downloads.length) throw new IOException("download failed");
+                    continue;
+                }
+                promote(r, part);
+                return;
+            } finally {
+                if (part.exists() && !part.delete())
+                    throw new IOException("discard partial update");
+            }
+        }
+    }
+
+    private void promote(Release r, File part) throws Exception {
+        Website owner = site;
+        if (cancel || offer() != r || !valid(owner)) throw new InterruptedIOException();
+        if (apk().exists() && !apk().delete()) throw new IOException("replace");
+        if (!part.renameTo(apk())) throw new IOException("rename");
+        prefs.edit()
+                .putString("download_sha", r.sha)
+                .putString("download_owner", owner == null ? "" : owner.scope())
+                .remove("partial_sha")
+                .apply();
+        if (r.expiresAt != 0 && offer() == r) verifiedReady = r;
+        message = "新版已下载并校验，选择“安装已下载版本”继续";
+    }
+
     private void downloadFile(Release r) throws Exception {
+        if (r.expiresAt != 0) {
+            downloadSigned(r);
+            return;
+        }
         File part = new File(folder(), "release.part");
         if (!r.sha.equals(prefs.getString("partial_sha", "")) || part.length() > r.size) {
             if (part.exists() && !part.delete()) throw new IOException("discard stale partial APK");
@@ -445,11 +729,7 @@ final class UpdateManager {
                 if (failure != null) throw failure;
                 throw new IOException("short download");
             }
-            if (cancel) throw new InterruptedIOException();
-            if (apk().exists() && !apk().delete()) throw new IOException("replace");
-            if (!part.renameTo(apk())) throw new IOException("rename");
-            prefs.edit().putString("download_sha", r.sha).remove("partial_sha").apply();
-            message = "新版已下载并校验，选择“安装已下载版本”继续";
+            promote(r, part);
             verified = true;
         } finally {
             if (cancel) {
@@ -462,10 +742,15 @@ final class UpdateManager {
 
     private void transfer(Release r, File part, String address) throws Exception {
         long offset = part.length();
-        HttpURLConnection conn = connector.open(address, offset);
+        HttpURLConnection conn = openPublic(address, offset);
         activeConnection = conn;
         try {
             int status = conn.getResponseCode();
+            String contentType = conn.getHeaderField("Content-Type");
+            if (r.expiresAt != 0
+                    && contentType != null
+                    && contentType.toLowerCase(Locale.ROOT).contains("html"))
+                throw new IOException("unexpected update response");
             if (status == 416 && offset > 0) {
                 if (!part.delete()) throw new IOException("discard invalid range");
                 percent = 0;
@@ -475,6 +760,11 @@ final class UpdateManager {
                     UpdatePolicy.resumeOffset(
                             offset, status, conn.getHeaderField("Content-Range"), r.size);
             long declared = conn.getContentLength();
+            if (r.expiresAt != 0) {
+                String header = conn.getHeaderField("Content-Length");
+                if (header != null && !Long.toString(r.size).equals(header.trim()))
+                    throw new IOException("length");
+            }
             if (declared > 0 && declared != r.size - start) throw new IOException("size");
             try (InputStream in = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
                     OutputStream out =
@@ -484,7 +774,7 @@ final class UpdateManager {
                 long total = start;
                 int n, last = -1;
                 while ((n = in.read(bytes)) != -1) {
-                    if (cancel) throw new InterruptedIOException();
+                    if (cancel || r != offer()) throw new InterruptedIOException();
                     total += n;
                     if (total > r.size) throw new IOException("limit");
                     out.write(bytes, 0, n);
@@ -506,18 +796,23 @@ final class UpdateManager {
 
     File verifiedDownload(Release release) throws Exception {
         if (release == null
-                || release != available
+                || release != offer()
                 || !supportsAbi(release)
-                || !(release.preview ? "preview" : "stable").equals(channel()))
+                || (release.preview && !"preview".equals(channel()))
+                || (release.expiresAt == 0
+                        && !(release.preview ? "preview" : "stable").equals(channel())))
             throw new IOException("update changed");
+        if (signedIn(site)) confirm(release, false);
         File file = apk();
         try {
             verifyApk(context, file, release);
+            if (release != offer()) throw new IOException("update changed");
             return file;
         } catch (PackageStateUnavailable retry) {
             throw retry;
         } catch (Exception invalid) {
             // Leave the offer available, but make the next action a fresh download.
+            verifiedReady = null;
             prefs.edit().remove("download_sha").remove("pending_code").apply();
             file.delete();
             throw invalid;
@@ -651,7 +946,7 @@ final class UpdateManager {
     }
 
     private byte[] readFeed(String address) throws Exception {
-        HttpURLConnection c = connector.open(address, 0);
+        HttpURLConnection c = openPublic(address, 0);
         activeConnection = c;
         try (InputStream in = c.getInputStream();
                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {

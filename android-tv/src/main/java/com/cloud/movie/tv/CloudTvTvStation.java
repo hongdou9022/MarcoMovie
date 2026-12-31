@@ -46,6 +46,18 @@ final class CloudTvTvStation {
     }
 
     private volatile Identity identity;
+    volatile Runnable updateIdentityListener;
+
+    private void notifyUpdateIdentity() {
+        Runnable listener = updateIdentityListener;
+        if (listener != null) {
+            try {
+                listener.run();
+            } catch (RuntimeException unavailable) {
+                // An optional update task must never prevent a login or account revocation.
+            }
+        }
+    }
 
     private void publishIdentity() throws Exception {
         identity =
@@ -55,6 +67,7 @@ final class CloudTvTvStation {
                         sha(session.getString("url") + "\n" + session.getString("id")),
                         session.getString("url"),
                         session.optString("deviceId", ""));
+        notifyUpdateIdentity();
     }
 
     private volatile TvWebsiteMetadata media = TvWebsiteMetadata.EMPTY;
@@ -489,6 +502,10 @@ final class CloudTvTvStation {
             int librarySchema)
             throws Exception {
         if ((!path.matches("[A-Za-z0-9_/-]+")
+                        && !("GET".equals(method)
+                                && data == null
+                                && path.matches(
+                                        "me/updates[?]build=[1-9][0-9]{0,9}&abi=(arm64-v8a|armeabi-v7a)&os=[1-9][0-9]{0,2}&channel=(stable|preview)"))
                         && !path.matches(
                                 "me/library/snapshot[?]limit=100(&page=[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+)?"))
                 || path.startsWith("/")
@@ -543,7 +560,8 @@ final class CloudTvTvStation {
                 byte[] b = new byte[8192];
                 int n;
                 while ((n = in.read(b)) >= 0) {
-                    if (n + out.size() > 4194304) throw new IOException("响应过大");
+                    if (n + out.size() > (path.startsWith("me/updates?") ? 73728 : 4194304))
+                        throw new IOException("响应过大");
                     out.write(b, 0, n);
                 }
                 return new R(
@@ -925,6 +943,7 @@ final class CloudTvTvStation {
         Identity old = identity;
         ++epoch;
         identity = null;
+        notifyUpdateIdentity();
         verifiedVip = false;
         setDrives(TvWebsiteDrives.EMPTY, "");
         media = TvWebsiteMetadata.EMPTY;
